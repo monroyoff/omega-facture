@@ -610,6 +610,36 @@ Afin de protéger strictement les quotas Vercel / Supabase et d'offrir une synch
 4. **En-têtes HTTP (`next.config.mjs`) :**
    - Les routes `/api/sync` et `/api/version` utilisent `no-cache, must-revalidate` (jamais `no-store`) pour autoriser la revalidation conditionnelle RFC 9110 `HTTP 304`.
 
+---
+
+## 9. RÈGLE D'OR D'ERGONOMIE MOBILE, PROPORTIONS COMPACTES, ASSISTANCE WHATSAPP & ARCHITECTURE DE LA LANDING PAGE
+
+Afin de garantir une image FinTech B2B hautement professionnelle, lisible et orientée conversion sur Smartphone comme sur Desktop :
+
+1. **Navigation Mobile — Menu Déroulant Obligatoirement à Gauche avant le Logo (`LandingNavbar.tsx`) :**
+   - Sur mobile (`< md`), le bouton du menu hamburger (`≡`) est impérativement placé **à l'extrême gauche, immédiatement avant le logo bouclier 3D et le nom `OmegaFacture`**.
+   - Le côté droit reste réservé à un raccourci d'action ultra-compact (`Espace` si connecté, `Démarrer` sinon).
+2. **Boutons CTA Compacts & Professionnels (Taille Réduite de Moitié) :**
+   - Interdiction absolue des boutons surdimensionnés pleine largeur (`w-full py-4 px-8 text-base`) qui saturent l'écran mobile.
+   - Tous les boutons d'appel à l'action de la Landing Page (*Accéder à mon tableau de bord*, *Créer ma 1ère facture gratuite*, *Découvrir en images*, *Google Play compact*, *Démarrer gratuitement*, *Plans Tarifs*, *CTA Final*) adoptent des proportions raffinées et compactes (`px-4 py-2 text-xs font-bold rounded-full/rounded-xl`, en ligne sur une seule ligne sans retour disgracieux).
+3. **Ensemble Aperçu 3D / Simulateur Compact (`HeroSection.tsx`) :**
+   - Le sélecteur segmenté (*Aperçu Pro (3D)* / *Simulateur direct*) et la fenêtre de démonstration 3D sont réduits de moitié (`max-w-md sm:max-w-xl lg:max-w-2xl`), avec une barre de titre navigateur strictement sur une seule ligne (`whitespace-nowrap`, zéro retour vertical sur mobile).
+4. **Grille ROI — 4 Cartes KPI Compactes Alignées 2 par Ligne (`RoiCalculator.tsx`) :**
+   - Les 4 cartes d'impact (`+15 h / mois`, `2 400 000 FCFA`, `-18 jours`, `0 erreur`) sont réduites de plus de moitié (`p-3 sm:p-3.5`, icône `w-7 h-7`, montant `text-base sm:text-lg`) et **systématiquement alignées 2 par ligne (`grid-cols-2`)** sur mobile comme sur desktop.
+5. **Assistance WhatsApp Officielle Permanente (`+229 01 95 44 44 30`) :**
+   - Un bouton flottant d'assistance WhatsApp (`WhatsAppSupportButton.tsx`) pointant vers `https://wa.me/2290195444430` est présent en bas à gauche (`bottom-5 left-4`, sans jamais chevaucher `BackToTopButton` en bas à droite), et relayé dans le bloc `FinalCTASection`.
+6. **Ordre Stratégique de Conversion de la Landing Page (`src/app/page.tsx`) :**
+   1. `HeroSection` (Proposition de valeur + CTA compacts + Aperçu 3D/Simulateur)
+   2. `HowItWorksSection` (Prise en main immédiate en 3 étapes)
+   3. `ProductTourSection` (Preuve visuelle des 4 piliers du logiciel)
+   4. `ProblemSection` (Comparatif Avant/Après Excel vs OmegaFacture)
+   5. `FeaturesSection` (Conformité UEMOA, OHADA, TVA, Mobile Money)
+   6. `RoiCalculator` (Preuve chiffrée 2×2 juste avant les prix)
+   7. `PricingSection` (Grille tarifaire claire en FCFA)
+   8. `TestimonialsSection` (Preuve sociale entrepreneurs UEMOA)
+   9. `FinalCTASection` (Clôture + Assistance WhatsApp directe)
+
+
 
 
 

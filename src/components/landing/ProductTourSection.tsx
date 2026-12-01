@@ -82,7 +82,7 @@ export const ProductTourSection: React.FC = () => {
   const currentTab = tabs[activeTab];
 
   return (
-    <section className="py-24 bg-white dark:bg-[#0c1017] border-y border-slate-100 dark:border-slate-800 scroll-mt-24" id="visite">
+    <section className="py-14 sm:py-16 bg-white dark:bg-[#0c1017] border-y border-slate-100 dark:border-slate-800 scroll-mt-24" id="visite">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Section Header */}
         <div className="text-center max-w-3xl mx-auto mb-16 reveal-on-scroll">
@@ -108,7 +108,7 @@ export const ProductTourSection: React.FC = () => {
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(idx)}
-                className={`flex items-center gap-2.5 px-4 sm:px-6 py-3 rounded-2xl text-xs sm:text-sm font-bold transition-all duration-300 cursor-pointer border ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all duration-200 cursor-pointer border ${
                   isActive
                     ? 'bg-brand-600 text-white border-brand-600 shadow-lg shadow-brand-600/25 scale-105'
                     : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200/80 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800/80'

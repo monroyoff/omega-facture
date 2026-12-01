@@ -20,17 +20,19 @@ export const GooglePlayBadge: React.FC<GooglePlayBadgeProps> = ({
       target="_blank"
       rel="noopener noreferrer"
       aria-label="Télécharger OMEGA FACTURE sur Google Play"
-      className={`group inline-flex items-center gap-3 px-4 py-2.5 rounded-2xl transition-all duration-200 cursor-pointer active:scale-95 ${
-        variant === 'light'
-          ? 'bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 shadow-sm hover:shadow-md'
+      className={`group inline-flex items-center transition-all duration-200 cursor-pointer active:scale-95 ${
+        variant === 'compact'
+          ? 'gap-1.5 px-3 py-1.5 rounded-full bg-slate-950 hover:bg-black text-white border border-slate-800 shadow-sm whitespace-nowrap'
+          : variant === 'light'
+          ? 'gap-3 px-4 py-2.5 rounded-2xl bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 shadow-sm hover:shadow-md'
           : variant === 'footer'
-          ? 'bg-[#18181b] hover:bg-[#27272a] text-white border border-white/10 hover:border-emerald-500/40 shadow-md'
-          : 'bg-slate-950 hover:bg-black text-white border border-slate-800 hover:border-slate-700 shadow-lg shadow-black/20 hover:shadow-xl'
+          ? 'gap-2.5 px-3.5 py-2 rounded-xl bg-[#18181b] hover:bg-[#27272a] text-white border border-white/10 hover:border-emerald-500/40 shadow-md'
+          : 'gap-3 px-4 py-2.5 rounded-2xl bg-slate-950 hover:bg-black text-white border border-slate-800 hover:border-slate-700 shadow-lg shadow-black/20 hover:shadow-xl'
       } ${className}`}
     >
       {/* Icône Google Play authentique 4 couleurs */}
       <svg
-        className="w-6 h-6 shrink-0 transition-transform duration-200 group-hover:scale-110"
+        className={`${variant === 'compact' ? 'w-3.5 h-3.5' : 'w-5 h-5 sm:w-6 sm:h-6'} shrink-0 transition-transform duration-200 group-hover:scale-110`}
         viewBox="0 0 24 24"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
@@ -108,18 +110,22 @@ export const GooglePlayBadge: React.FC<GooglePlayBadgeProps> = ({
         </defs>
       </svg>
 
-      <div className="text-left leading-tight">
-        <span
-          className={`text-[10px] uppercase font-bold tracking-wider block ${
-            variant === 'light' ? 'text-slate-500' : 'text-slate-400'
-          }`}
-        >
-          Disponible sur
-        </span>
-        <span className="text-xs sm:text-sm font-black block tracking-tight">
-          Google Play
-        </span>
-      </div>
+      {variant === 'compact' ? (
+        <span className="text-xs font-bold tracking-tight">Google Play</span>
+      ) : (
+        <div className="text-left leading-tight">
+          <span
+            className={`text-[10px] uppercase font-bold tracking-wider block ${
+              variant === 'light' ? 'text-slate-500' : 'text-slate-400'
+            }`}
+          >
+            Disponible sur
+          </span>
+          <span className="text-xs sm:text-sm font-black block tracking-tight">
+            Google Play
+          </span>
+        </div>
+      )}
     </a>
   );
 };

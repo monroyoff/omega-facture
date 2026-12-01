@@ -167,94 +167,105 @@ export const LandingNavbar: React.FC = () => {
           : 'bg-[#F8F9FA]/85 dark:bg-[#070a0f]/85 backdrop-blur-sm border-b border-slate-200/50 dark:border-slate-800/50'
           }`}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-4">
-          {/* Brand Logo */}
-          <Link href="/" className="flex items-center gap-2.5 group shrink-0">
-            <img
-              src="/icons/logo-shield.png"
-              alt="OMEGA FACTURE"
-              className="w-10 h-10 rounded-2xl object-cover shadow-md shadow-brand-600/30 transition-transform duration-300 group-hover:scale-105 shrink-0 ring-1 ring-white/20"
-            />
-            <div className="flex flex-col">
-              <span className="text-xl font-black tracking-tight text-brand-600 dark:text-brand-400">
-                OmegaFacture
-              </span>
-              <span className="text-[10px] text-slate-400 font-semibold -mt-1 hidden sm:inline">
-                Zone UEMOA • FCFA
-              </span>
-            </div>
-          </Link>
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 h-16 sm:h-18 flex items-center justify-between gap-3">
+          {/* Groupe Gauche : Sur mobile (< md), Menu déroulant EN PREMIER à gauche avant le logo */}
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              className="md:hidden p-2 -ml-1 rounded-xl text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer touch-manipulation active:scale-95 shrink-0"
+              aria-expanded={mobileMenuOpen}
+              aria-label={mobileMenuOpen ? 'Fermer le menu' : 'Ouvrir le menu'}
+            >
+              {mobileMenuOpen ? (
+                <X className="w-5 h-5 text-slate-800 dark:text-slate-100" />
+              ) : (
+                <Menu className="w-5 h-5 text-slate-800 dark:text-slate-100" />
+              )}
+            </button>
+
+            {/* Brand Logo */}
+            <Link href="/" className="flex items-center gap-2 group shrink-0">
+              <img
+                src="/icons/logo-shield.png"
+                alt="OMEGA FACTURE"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-cover shadow-md shadow-brand-600/30 transition-transform duration-300 group-hover:scale-105 shrink-0 ring-1 ring-white/20"
+              />
+              <div className="flex flex-col">
+                <span className="text-base sm:text-lg font-black tracking-tight text-brand-600 dark:text-brand-400 leading-tight">
+                  OmegaFacture
+                </span>
+                <span className="text-[9.5px] text-slate-400 font-semibold -mt-0.5 hidden sm:inline">
+                  Zone UEMOA • FCFA
+                </span>
+              </div>
+            </Link>
+          </div>
 
           {/* Desktop Navigation Links — Épuré & SANS aucun menu déroulant sur desktop */}
-          <nav className="hidden md:flex items-center gap-5 lg:gap-7">
+          <nav className="hidden md:flex items-center gap-5 lg:gap-6">
             {navLinks.map((link) => (
               <a
                 key={link.href}
                 href={link.href}
                 onClick={(e) => handleNavClick(e, link.href)}
-                className="text-xs lg:text-sm font-semibold text-slate-600 dark:text-slate-300 hover:text-brand-600 dark:hover:text-brand-400 transition-colors duration-200 cursor-pointer"
+                className="text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-brand-600 dark:hover:text-brand-400 transition-colors duration-200 cursor-pointer"
               >
                 {link.label}
               </a>
             ))}
           </nav>
 
-          {/* Desktop Direct CTA Buttons */}
-          <div className="hidden md:flex items-center gap-3" suppressHydrationWarning>
+          {/* Desktop Direct CTA Buttons (compacts & professionnels) */}
+          <div className="hidden md:flex items-center gap-2.5" suppressHydrationWarning>
             {mounted && isAuthenticated && currentUser ? (
               <Link
                 href="/dashboard"
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-2xl text-xs font-bold text-white bg-brand-600 hover:bg-brand-700 shadow-md shadow-brand-600/25 transition-all duration-300 transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold text-white bg-brand-600 hover:bg-brand-700 shadow-sm shadow-brand-600/25 transition-all duration-200 cursor-pointer"
               >
                 <LayoutDashboard className="w-3.5 h-3.5" />
-                <span>Mon Espace ({currentUser.firstName || 'Dashboard'})</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <span>Mon Espace</span>
+                <ArrowRight className="w-3 h-3" />
               </Link>
             ) : mounted ? (
               <>
                 <Link
                   href="/login"
-                  className="text-xs lg:text-sm font-bold text-slate-700 dark:text-slate-200 hover:text-brand-600 dark:hover:text-brand-400 px-3 py-2 transition-colors cursor-pointer"
+                  className="text-xs font-bold text-slate-700 dark:text-slate-200 hover:text-brand-600 dark:hover:text-brand-400 px-2.5 py-1.5 transition-colors cursor-pointer"
                 >
-                  Se connecter
+                  Connexion
                 </Link>
                 <Link
                   href="/register"
-                  className="inline-flex items-center justify-center px-4 py-2 lg:px-5 lg:py-2.5 rounded-2xl text-xs lg:text-sm font-bold text-white bg-brand-600 hover:bg-brand-700 shadow-md shadow-brand-600/25 transition-all duration-300 transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
+                  className="inline-flex items-center justify-center px-3.5 py-1.5 rounded-xl text-xs font-bold text-white bg-brand-600 hover:bg-brand-700 shadow-sm shadow-brand-600/25 transition-all duration-200 cursor-pointer"
                 >
-                  Commencer gratuitement
+                  Essai gratuit
                 </Link>
               </>
             ) : (
-              <div className="w-32 h-9" />
+              <div className="w-28 h-8" />
             )}
           </div>
 
-          {/* BOUTON MENU HAMBURGER MOBILE UNIQUEMENT (< md) */}
-          <div className="flex md:hidden items-center gap-2" suppressHydrationWarning>
-            {mounted && isAuthenticated && (
+          {/* Raccourci rapide à droite sur Mobile (< md) */}
+          <div className="flex md:hidden items-center gap-1.5 shrink-0" suppressHydrationWarning>
+            {mounted && isAuthenticated ? (
               <Link
                 href="/dashboard"
-                className="p-2 rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-950/60 dark:text-brand-400 font-bold text-xs flex items-center gap-1"
+                className="px-2.5 py-1.5 rounded-xl bg-brand-600 text-white font-bold text-[11px] flex items-center gap-1 shadow-xs active:scale-95 transition-transform"
                 title="Tableau de bord"
               >
-                <LayoutDashboard className="w-4 h-4" />
+                <LayoutDashboard className="w-3.5 h-3.5" />
+                <span>Espace</span>
               </Link>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="p-2.5 rounded-xl text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer touch-manipulation active:scale-95"
-              aria-expanded={mobileMenuOpen}
-              aria-label={mobileMenuOpen ? 'Fermer le menu' : 'Ouvrir le menu'}
-            >
-              {mobileMenuOpen ? (
-                <X className="w-6 h-6 text-slate-800 dark:text-slate-100" />
-              ) : (
-                <Menu className="w-6 h-6 text-slate-800 dark:text-slate-100" />
-              )}
-            </button>
+            ) : mounted ? (
+              <Link
+                href="/register"
+                className="px-2.5 py-1.5 rounded-xl bg-brand-600 text-white font-bold text-[11px] shadow-xs active:scale-95 transition-transform"
+              >
+                Démarrer
+              </Link>
+            ) : null}
           </div>
         </div>
       </header>

@@ -9,16 +9,16 @@ export const PricingSection: React.FC = () => {
   const { isAuthenticated, openUpgradeModal } = useInvoices();
 
   return (
-    <section className="py-24 bg-white dark:bg-[#0c1017] border-y border-gray-100 dark:border-gray-800 scroll-mt-24" id="tarifs">
+    <section className="py-14 sm:py-16 bg-white dark:bg-[#0c1017] border-y border-gray-100 dark:border-gray-800 scroll-mt-24" id="tarifs">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="text-center max-w-3xl mx-auto mb-16 reveal-on-scroll">
-          <p className="text-xs font-bold uppercase tracking-widest text-brand-600 dark:text-brand-400 mb-3">
+        <div className="text-center max-w-3xl mx-auto mb-10 reveal-on-scroll">
+          <p className="text-xs font-bold uppercase tracking-widest text-brand-600 dark:text-brand-400 mb-2">
             Tarifs simples &amp; transparents
           </p>
-          <h2 className="text-3xl sm:text-4xl font-extrabold text-brand-dark dark:text-white tracking-tight">
+          <h2 className="text-2xl sm:text-4xl font-extrabold text-brand-dark dark:text-white tracking-tight">
             Investissez dans la clarté de votre entreprise
           </h2>
-          <p className="mt-4 text-base sm:text-lg text-gray-600 dark:text-gray-400">
+          <p className="mt-3 text-sm sm:text-base text-gray-600 dark:text-gray-400">
             Payez en FCFA en toute flexibilité avec Mobile Money (Wave, Orange Money, MTN MoMo, Moov) ou Carte Bancaire.
           </p>
         </div>
@@ -64,21 +64,23 @@ export const PricingSection: React.FC = () => {
               </ul>
             </div>
 
-            {isAuthenticated ? (
-              <Link
-                href="/dashboard"
-                className="w-full text-center py-3.5 px-6 rounded-2xl border border-gray-300 dark:border-gray-700 hover:border-brand-dark dark:hover:border-white font-bold text-sm text-brand-dark dark:text-white transition-all duration-200 cursor-pointer block"
-              >
-                Accéder à mon espace
-              </Link>
-            ) : (
-              <Link
-                href="/register"
-                className="w-full text-center py-3.5 px-6 rounded-2xl border border-gray-300 dark:border-gray-700 hover:border-brand-dark dark:hover:border-white font-bold text-sm text-brand-dark dark:text-white transition-all duration-200 cursor-pointer block"
-              >
-                Démarrer gratuitement
-              </Link>
-            )}
+            <div className="flex justify-center">
+              {isAuthenticated ? (
+                <Link
+                  href="/dashboard"
+                  className="inline-flex items-center justify-center py-2 px-5 rounded-xl border border-gray-300 dark:border-gray-700 hover:border-brand-dark dark:hover:border-white font-bold text-xs text-brand-dark dark:text-white transition-all duration-200 cursor-pointer"
+                >
+                  Accéder à mon espace
+                </Link>
+              ) : (
+                <Link
+                  href="/register"
+                  className="inline-flex items-center justify-center py-2 px-5 rounded-xl border border-gray-300 dark:border-gray-700 hover:border-brand-dark dark:hover:border-white font-bold text-xs text-brand-dark dark:text-white transition-all duration-200 cursor-pointer"
+                >
+                  Démarrer gratuitement
+                </Link>
+              )}
+            </div>
           </div>
 
           {/* Plan Pro (Featured) */}
@@ -135,22 +137,24 @@ export const PricingSection: React.FC = () => {
               </ul>
             </div>
 
-            {isAuthenticated ? (
-              <button
-                type="button"
-                onClick={() => openUpgradeModal('pro')}
-                className="w-full text-center py-3.5 px-6 rounded-2xl bg-brand-600 hover:bg-brand-700 font-bold text-sm text-white shadow-lg shadow-brand-600/30 transition-all duration-300 transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer block"
-              >
-                Choisir le Plan Pro
-              </button>
-            ) : (
-              <Link
-                href="/register?plan=pro"
-                className="w-full text-center py-3.5 px-6 rounded-2xl bg-brand-600 hover:bg-brand-700 font-bold text-sm text-white shadow-lg shadow-brand-600/30 transition-all duration-300 transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer block"
-              >
-                Choisir le Plan Pro
-              </Link>
-            )}
+            <div className="flex justify-center">
+              {isAuthenticated ? (
+                <button
+                  type="button"
+                  onClick={() => openUpgradeModal('pro')}
+                  className="inline-flex items-center justify-center py-2 px-5 rounded-xl bg-brand-600 hover:bg-brand-700 font-bold text-xs text-white shadow-md shadow-brand-600/25 transition-all duration-200 cursor-pointer"
+                >
+                  Choisir le Plan Pro
+                </button>
+              ) : (
+                <Link
+                  href="/register?plan=pro"
+                  className="inline-flex items-center justify-center py-2 px-5 rounded-xl bg-brand-600 hover:bg-brand-700 font-bold text-xs text-white shadow-md shadow-brand-600/25 transition-all duration-200 cursor-pointer"
+                >
+                  Choisir le Plan Pro
+                </Link>
+              )}
+            </div>
           </div>
 
           {/* Plan Business */}
@@ -197,22 +201,24 @@ export const PricingSection: React.FC = () => {
               </ul>
             </div>
 
-            {isAuthenticated ? (
-              <button
-                type="button"
-                onClick={() => openUpgradeModal('business')}
-                className="w-full text-center py-3.5 px-6 rounded-2xl border border-gray-300 dark:border-gray-700 hover:border-brand-dark dark:hover:border-white font-bold text-sm text-brand-dark dark:text-white transition-all duration-200 cursor-pointer block"
-              >
-                Passer au Business
-              </button>
-            ) : (
-              <Link
-                href="/register?plan=business"
-                className="w-full text-center py-3.5 px-6 rounded-2xl border border-gray-300 dark:border-gray-700 hover:border-brand-dark dark:hover:border-white font-bold text-sm text-brand-dark dark:text-white transition-all duration-200 cursor-pointer block"
-              >
-                Passer au Business
-              </Link>
-            )}
+            <div className="flex justify-center">
+              {isAuthenticated ? (
+                <button
+                  type="button"
+                  onClick={() => openUpgradeModal('business')}
+                  className="inline-flex items-center justify-center py-2 px-5 rounded-xl border border-gray-300 dark:border-gray-700 hover:border-brand-dark dark:hover:border-white font-bold text-xs text-brand-dark dark:text-white transition-all duration-200 cursor-pointer"
+                >
+                  Passer au Business
+                </button>
+              ) : (
+                <Link
+                  href="/register?plan=business"
+                  className="inline-flex items-center justify-center py-2 px-5 rounded-xl border border-gray-300 dark:border-gray-700 hover:border-brand-dark dark:hover:border-white font-bold text-xs text-brand-dark dark:text-white transition-all duration-200 cursor-pointer"
+                >
+                  Passer au Business
+                </Link>
+              )}
+            </div>
           </div>
         </div>
       </div>

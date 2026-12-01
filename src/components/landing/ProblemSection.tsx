@@ -30,7 +30,7 @@ export const ProblemSection: React.FC = () => {
   ];
 
   return (
-    <section className="py-24 bg-white dark:bg-[#0c1017] border-y border-slate-100 dark:border-slate-800 scroll-mt-24" id="problemes">
+    <section className="py-14 sm:py-16 bg-white dark:bg-[#0c1017] border-y border-slate-100 dark:border-slate-800 scroll-mt-24" id="problemes">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Header */}
         <div className="text-center max-w-3xl mx-auto mb-16 reveal-on-scroll">
@@ -115,10 +115,10 @@ export const ProblemSection: React.FC = () => {
                 </div>
                 <Link
                   href="/register"
-                  className="inline-flex items-center gap-1.5 font-bold text-white bg-brand-600 hover:bg-brand-700 px-3.5 py-2 rounded-lg shrink-0 transition-colors"
+                  className="inline-flex items-center gap-1 font-bold text-xs text-white bg-brand-600 hover:bg-brand-700 px-3 py-1.5 rounded-lg shrink-0 transition-colors"
                 >
-                  <span>Essayer maintenant</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
+                  <span>Essayer</span>
+                  <ArrowRight className="w-3 h-3" />
                 </Link>
               </div>
             </div>
