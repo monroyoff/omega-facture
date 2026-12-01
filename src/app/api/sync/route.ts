@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { createClient as createServerSupabase } from '@/lib/supabase/server';
-import { createClient as createSupabaseJsClient } from '@supabase/supabase-js';
-import type { Database } from '@/lib/supabase/database.types';
+import {
+  getAuthenticatedUser,
+  getSupabaseAdmin,
+  verifyCompanyMembership,
+} from '@/lib/team/store';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -16,9 +18,10 @@ function normalizeEtag(val: string | null): string {
 
 /**
  * GET /api/sync?companyId=<uuid>
- * Endpoint de synchronisation anti-fuite de bande passante (100% conforme RLS multi-tenant) :
+ * Endpoint de synchronisation anti-fuite de bande passante (Multi-tenant + Multi-utilisateurs Centralisé) :
  * - Authentifie strictement la requête (Bearer JWT ou cookies SSR Supabase)
- * - Interroge les 5 tables Supabase en parallèle sous l'identité auth.uid() de l'utilisateur
+ * - Vérifie que l'utilisateur est Propriétaire OU Membre actif vérifié de companyId
+ * - Interroge les 5 tables Supabase en parallèle strictement scopées sur companyId
  * - Calcule un ETag cryptographique déterministe (zéro champ volatil)
  * - Si If-None-Match correspond -> HTTP 304 Not Modified avec STRICTEMENT 0 octet transféré
  */
@@ -32,39 +35,25 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const authHeader = req.headers.get('authorization');
-    const hasBearer = Boolean(authHeader && authHeader.toLowerCase().startsWith('bearer '));
-
-    const supabase = hasBearer
-      ? createSupabaseJsClient<Database>(
-          process.env.NEXT_PUBLIC_SUPABASE_URL!,
-          process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-          {
-            global: {
-              headers: {
-                Authorization: authHeader!,
-              },
-            },
-            auth: {
-              persistSession: false,
-              autoRefreshToken: false,
-            },
-          }
-        )
-      : createServerSupabase();
-
-    // Vérification stricte de la session authentifiée (respect intégral de RLS multi-tenant)
-    const {
-      data: { user },
-      error: authErr,
-    } = await supabase.auth.getUser();
-
-    if (authErr || !user) {
+    // 1. Vérification stricte de la session authentifiée
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
       return NextResponse.json(
         { success: false, error: 'Authentification requise pour la synchronisation.' },
         { status: 401 }
       );
     }
+
+    // 2. Vérification stricte d'appartenance (Propriétaire OU Membre actif de l'équipe)
+    const access = await verifyCompanyMembership(user, companyId);
+    if (!access) {
+      return NextResponse.json(
+        { success: false, error: 'Accès refusé : vous n’êtes pas membre de cette entreprise.' },
+        { status: 403 }
+      );
+    }
+
+    const supabase = getSupabaseAdmin();
 
     const [clientsRes, productsRes, invoicesRes, paymentsRes, companyRes] = await Promise.all([
       supabase.from('clients').select('*').eq('company_id', companyId).order('name'),
@@ -81,7 +70,7 @@ export async function GET(req: NextRequest) {
         .order('payment_date', { ascending: false }),
       supabase
         .from('companies')
-        .select('subscription_plan, subscription_status, subscription_updated_at')
+        .select('name, country, default_vat, ifu, rccm, email, phone, address, momo_number, subscription_plan, subscription_status, subscription_updated_at')
         .eq('id', companyId)
         .maybeSingle(),
     ]);
@@ -190,6 +179,23 @@ export async function GET(req: NextRequest) {
       products,
       invoices,
       payments,
+      memberRole: access.role,
+      memberRoleLabel: access.roleLabel,
+      isCompanyOwner: access.isOwner,
+      companyName: comp?.name || undefined,
+      companyMeta: comp
+        ? {
+            name: comp.name || '',
+            country: comp.country || 'Bénin',
+            defaultVat: typeof comp.default_vat === 'number' ? comp.default_vat : 18,
+            ifu: comp.ifu || '',
+            rccm: comp.rccm || '',
+            email: comp.email || '',
+            phone: comp.phone || '',
+            address: comp.address || '',
+            momoNumber: comp.momo_number || '',
+          }
+        : undefined,
       subscriptionPlan: comp?.subscription_plan || undefined,
       subscriptionStatus: comp?.subscription_status || undefined,
       subscriptionUpdatedAt: comp?.subscription_updated_at || undefined,

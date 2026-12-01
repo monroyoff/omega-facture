@@ -644,6 +644,30 @@ Afin de garantir une image FinTech B2B hautement professionnelle, lisible et ori
    8. `TestimonialsSection` (Preuve sociale entrepreneurs UEMOA)
    9. `FinalCTASection` (Clôture + Assistance WhatsApp directe)
 
+---
+
+## 10. ARCHITECTURE MULTI-UTILISATEURS CENTRALISÉE & GESTION D'ÉQUIPE (PRO: 2 MAX • BUSINESS: 10 MAX)
+
+1. **Modèle d'Entreprise Unique Centralisée :**
+   - Chaque entreprise dispose d'un seul espace centralisé (`companyId`) créé par son **Propriétaire / Gérant** (`owner`).
+   - Les collaborateurs invités ne créent pas d'entreprise séparée et ne paient aucun abonnement supplémentaire : chacun se connecte avec **ses propres identifiants personnels** (`/login`) et travaille en temps réel sur les mêmes clients, produits, factures et paiements de l'entreprise.
+2. **Quotas Stricts par Formule (vérifiés côté serveur & client) :**
+   - **Plan Gratuit** : `1` utilisateur max (le propriétaire seul).
+   - **Plan Pro** : `2` utilisateurs max (propriétaire + 1 collaborateur).
+   - **Plan Business** : `10` membres max (propriétaire + 9 collaborateurs).
+   - Le décompte inclut les membres actifs + invitations en attente non expirées ; retirer un membre ou annuler une invitation libère instantanément sa place.
+3. **Rôles & Permissions (`src/lib/team/types.ts`) :**
+   - `owner` (**Propriétaire / Gérant**) : contrôle total, non révocable.
+   - `admin` (**Administrateur**) : accès complet + gestion des membres et paramètres.
+   - `accountant` (**Comptable**) : factures, devis, encaissements, clients, produits et rapports (sans modification d'abonnement/équipe).
+   - `sales` (**Commercial / Facturation**) : création/édition devis, factures, clients et catalogue (sans suppression de factures ni encaissements globaux).
+   - `viewer` (**Lecture seule**) : consultation uniquement (`403 Forbidden` sur toute écriture).
+4. **Endpoints & Composants Clés :**
+   - Stockage privé sécurisé serveur (`src/lib/team/store.ts` sur bucket privé Supabase `omega-team` + `auth.users.app_metadata` immuable côté client) & migration SQL de référence (`supabase/migrations/20261201190000_company_members_and_invitations.sql`).
+   - API : `/api/team/my-company`, `/api/team` (`GET/POST/PATCH/DELETE`), `/api/team/invite/[token]` (`GET/POST`), `/api/company/mutate` (`POST`), et `/api/sync` (multi-membres avec **HTTP 304 Not Modified = 0 octet** préservé).
+   - Interface : `TeamManagementCard.tsx` dans `/settings` (invitation email + lien copiable + partage WhatsApp) et page publique `/invite/[token]` d'adhésion directe.
+
+
 
 
 

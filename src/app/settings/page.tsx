@@ -3,9 +3,10 @@
 import React, { useState } from 'react';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { Header } from '@/components/layout/Header';
-import { Settings, Building, ShieldCheck, CreditCard, Save, Check, X, Sparkles, Globe, PenTool, Eraser } from 'lucide-react';
+import { Settings, Building, ShieldCheck, CreditCard, Save, Check, X, Sparkles, Globe, PenTool, Eraser, Lock } from 'lucide-react';
 import { useInvoices } from '@/lib/store/invoice-context';
 import { UEMOA_COUNTRIES, findUemoaCountry, getCountryStandardVatRate, getCountryVatRates } from '@/lib/tax/uemoa-tax';
+import { TeamManagementCard } from '@/components/settings/TeamManagementCard';
 
 export default function SettingsPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -21,6 +22,7 @@ export default function SettingsPage() {
     setUserCountry,
     userCountry,
     defaultVatRate,
+    permissions,
   } = useInvoices();
 
   const settingsStorageKey = currentUser?.companyId ? `facturo:v1:${currentUser.companyId}:settings` : 'facturo:v1:settings';
@@ -143,6 +145,15 @@ export default function SettingsPage() {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permissions.canEditSettings) {
+      showToast({
+        title: 'Modification réservée aux administrateurs',
+        message: 'Seul le Propriétaire ou un Administrateur peut modifier les paramètres fiscaux de l’entreprise.',
+        kind: 'warning',
+        duration: 4500,
+      });
+      return;
+    }
     updateUserProfile({
       organization: companyName,
       email: email,
@@ -209,9 +220,8 @@ export default function SettingsPage() {
             </p>
           </div>
 
-          <form onSubmit={handleSave} className="space-y-6">
-            {/* Subscription & Plan Status Card */}
-            <div className="bg-white dark:bg-[#111622] rounded-3xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-card space-y-4">
+          {/* Subscription & Plan Status Card */}
+          <div className="bg-white dark:bg-[#111622] rounded-3xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 shadow-card space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-brand-600 to-indigo-600 text-white flex items-center justify-center shadow-md shadow-brand-500/25">
@@ -291,6 +301,10 @@ export default function SettingsPage() {
               )}
             </div>
 
+          {/* Gestion d'Équipe Centralisée (Pro: 2 max, Business: 10 max) */}
+          <TeamManagementCard />
+
+          <form onSubmit={handleSave} className="space-y-6">
             {/* Identity & Fiscal */}
             <div className="bg-white dark:bg-[#111622] rounded-3xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-card space-y-4">
               <h2 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
@@ -515,13 +529,20 @@ export default function SettingsPage() {
 
             {/* Save Button */}
             <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="submit"
-                className="flex items-center gap-2 px-6 py-2.5 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-bold shadow-md shadow-brand-500/20 active:scale-95 transition-all"
-              >
-                <Save className="w-4 h-4" />
-                <span>Enregistrer les Modifications</span>
-              </button>
+              {permissions.canEditSettings ? (
+                <button
+                  type="submit"
+                  className="flex items-center gap-2 px-6 py-2.5 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-bold shadow-md shadow-brand-500/20 active:scale-95 transition-all cursor-pointer"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>Enregistrer les Modifications</span>
+                </button>
+              ) : (
+                <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-xs font-semibold">
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Modification réservée au Propriétaire ou Administrateur</span>
+                </div>
+              )}
             </div>
           </form>
         </main>

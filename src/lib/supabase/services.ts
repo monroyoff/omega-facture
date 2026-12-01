@@ -1,11 +1,110 @@
 import { createClient } from './client';
 import { Client, Invoice, InvoiceItem, InvoiceBillingType, SubscriptionPlan } from '@/lib/types';
 import { Product, PaymentRecord } from '@/lib/store/invoice-context';
+import type { TeamRole } from '@/lib/team/types';
 
 export const DEFAULT_COMPANY_ID = 'c0000000-0000-0000-0000-000000000001';
 
+export interface MyCompanyAccessInfo {
+  found: boolean;
+  companyId?: string;
+  companyName?: string;
+  role?: TeamRole;
+  roleLabel?: string;
+  isOwner?: boolean;
+  plan?: SubscriptionPlan;
+  maxUsers?: number;
+  subscriptionStatus?: string;
+  subscriptionUpdatedAt?: string;
+  companyMeta?: {
+    name?: string;
+    country?: string;
+    defaultVat?: number;
+    ifu?: string;
+    rccm?: string;
+    email?: string;
+    phone?: string;
+    address?: string;
+    momoNumber?: string;
+  };
+}
+
 /**
- * Récupère ou crée la société dédiée à un utilisateur authentifié
+ * Récupère les en-têtes d'authentification Bearer JWT de la session Supabase courante
+ */
+export async function getAuthHeaders(): Promise<Record<string, string>> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const supabaseClient = createClient();
+    const { data } = await supabaseClient.auth.getSession();
+    const token = data?.session?.access_token;
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Interroge /api/team/my-company pour résoudre l'entreprise partagée (membre invité OU propriétaire)
+ */
+export async function fetchMyCompanyAccess(): Promise<MyCompanyAccessInfo | null> {
+  if (typeof window === 'undefined') return null;
+  try {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/team/my-company', {
+      method: 'GET',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers,
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (json && json.success) return json as MyCompanyAccessInfo;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Exécute une écriture sécurisée et vérifiée par rôle via /api/company/mutate
+ */
+async function callCompanyMutate(
+  companyId: string | undefined,
+  action: string,
+  payload: Record<string, any>
+): Promise<{ handled: boolean; ok: boolean; data?: any; error?: string; status?: number }> {
+  if (typeof window === 'undefined' || !companyId || companyId.length !== 36) {
+    return { handled: false, ok: false };
+  }
+  try {
+    const authHeaders = await getAuthHeaders();
+    const res = await fetch('/api/company/mutate', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders,
+      },
+      body: JSON.stringify({ companyId, action, payload }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json?.success) {
+      return { handled: true, ok: true, data: json.data, status: res.status };
+    }
+    // 403 = interdit par le rôle (ne surtout pas faire de fallback direct !)
+    if (res.status === 403) {
+      return { handled: true, ok: false, error: json?.error, status: 403 };
+    }
+    return { handled: false, ok: false, error: json?.error, status: res.status };
+  } catch {
+    return { handled: false, ok: false };
+  }
+}
+
+/**
+ * Récupère ou crée la société dédiée à un utilisateur authentifié.
+ * Priorité absolue : vérifie d'abord si l'utilisateur est membre actif d'une équipe centralisée.
  */
 export async function getOrCreateUserCompany(
   userId?: string,
@@ -14,6 +113,12 @@ export async function getOrCreateUserCompany(
   userCountry?: string,
   defaultVat?: number
 ): Promise<string> {
+  // 0. Priorité absolue : résolution centralisée (membre invité OU propriétaire)
+  const access = await fetchMyCompanyAccess();
+  if (access?.found && access.companyId) {
+    return access.companyId;
+  }
+
   const supabase = createClient();
 
   // 1. Recherche par user_id
@@ -103,6 +208,11 @@ export async function fetchSupabaseData(
   products: Product[];
   invoices: Invoice[];
   payments: PaymentRecord[];
+  memberRole?: TeamRole;
+  memberRoleLabel?: string;
+  isCompanyOwner?: boolean;
+  companyName?: string;
+  companyMeta?: MyCompanyAccessInfo['companyMeta'];
   subscriptionPlan?: SubscriptionPlan;
   subscriptionStatus?: string;
   subscriptionUpdatedAt?: string;
@@ -155,6 +265,11 @@ export async function fetchSupabaseData(
             products: json.products || [],
             invoices: json.invoices || [],
             payments: json.payments || [],
+            memberRole: json.memberRole,
+            memberRoleLabel: json.memberRoleLabel,
+            isCompanyOwner: json.isCompanyOwner,
+            companyName: json.companyName,
+            companyMeta: json.companyMeta,
             subscriptionPlan: json.subscriptionPlan,
             subscriptionStatus: json.subscriptionStatus,
             subscriptionUpdatedAt: json.subscriptionUpdatedAt,
@@ -341,9 +456,12 @@ export async function supabaseAddClient(
   client: Omit<Client, 'id'> & { id?: string },
   companyId?: string
 ): Promise<Client | null> {
+  const effectiveCompanyId = companyId || DEFAULT_COMPANY_ID;
+  const proxied = await callCompanyMutate(effectiveCompanyId, 'add_client', client as any);
+  if (proxied.handled) return proxied.ok ? (proxied.data as Client) : null;
+
   try {
     const supabase = createClient();
-    const effectiveCompanyId = companyId || DEFAULT_COMPANY_ID;
     const insertPayload: Record<string, any> = {
       company_id: effectiveCompanyId,
       name: client.name,
@@ -391,9 +509,12 @@ export async function supabaseAddProduct(
   product: Omit<Product, 'id'> & { id?: string },
   companyId?: string
 ): Promise<Product | null> {
+  const effectiveCompanyId = companyId || DEFAULT_COMPANY_ID;
+  const proxied = await callCompanyMutate(effectiveCompanyId, 'add_product', product as any);
+  if (proxied.handled) return proxied.ok ? (proxied.data as Product) : null;
+
   try {
     const supabase = createClient();
-    const effectiveCompanyId = companyId || DEFAULT_COMPANY_ID;
     const insertPayload: Record<string, any> = {
       company_id: effectiveCompanyId,
       name: product.name,
@@ -437,9 +558,12 @@ export async function supabaseAddInvoice(
   invoice: Invoice,
   companyId?: string
 ): Promise<boolean> {
+  const effectiveCompanyId = companyId || DEFAULT_COMPANY_ID;
+  const proxied = await callCompanyMutate(effectiveCompanyId, 'add_invoice', { invoice });
+  if (proxied.handled) return proxied.ok;
+
   try {
     const supabase = createClient();
-    const effectiveCompanyId = companyId || DEFAULT_COMPANY_ID;
 
     // 1. Insert invoice
     const { data: invData, error: invErr } = await supabase
@@ -515,9 +639,12 @@ export async function supabaseAddPayment(
   payment: Omit<PaymentRecord, 'id'>,
   companyId?: string
 ): Promise<boolean> {
+  const effectiveCompanyId = companyId || DEFAULT_COMPANY_ID;
+  const proxied = await callCompanyMutate(effectiveCompanyId, 'add_payment', { payment });
+  if (proxied.handled) return proxied.ok;
+
   try {
     const supabase = createClient();
-    const effectiveCompanyId = companyId || DEFAULT_COMPANY_ID;
     const { error } = await supabase.from('payments').insert({
       company_id: effectiveCompanyId,
       invoice_id: payment.invoiceId && payment.invoiceId.length === 36 ? payment.invoiceId : null,
@@ -541,8 +668,13 @@ export async function supabaseAddPayment(
 export async function supabaseUpdateInvoice(
   id: string,
   updates: Partial<Invoice>,
-  previousInvoiceNumber?: string
+  previousInvoiceNumber?: string,
+  companyId?: string
 ): Promise<boolean> {
+  if (companyId) {
+    const proxied = await callCompanyMutate(companyId, 'update_invoice', { id, updates, previousInvoiceNumber });
+    if (proxied.handled) return proxied.ok;
+  }
   try {
     const supabase = createClient();
     const updatePayload: Record<string, any> = {};
@@ -607,7 +739,11 @@ export async function supabaseUpdateInvoice(
 /**
  * Supprime une facture dans Supabase (cascade les lignes et règlements)
  */
-export async function supabaseDeleteInvoice(id: string, invoiceNumber?: string): Promise<boolean> {
+export async function supabaseDeleteInvoice(id: string, invoiceNumber?: string, companyId?: string): Promise<boolean> {
+  if (companyId) {
+    const proxied = await callCompanyMutate(companyId, 'delete_invoice', { id, invoiceNumber });
+    if (proxied.handled) return proxied.ok;
+  }
   try {
     const supabase = createClient();
     let query = supabase.from('invoices').delete();
@@ -633,8 +769,13 @@ export async function supabaseDeleteInvoice(id: string, invoiceNumber?: string):
  */
 export async function supabaseUpdateClient(
   id: string,
-  updates: Partial<Client>
+  updates: Partial<Client>,
+  companyId?: string
 ): Promise<boolean> {
+  if (companyId) {
+    const proxied = await callCompanyMutate(companyId, 'update_client', { id, updates });
+    if (proxied.handled) return proxied.ok;
+  }
   try {
     const supabase = createClient();
     const payload: Record<string, any> = {};
@@ -662,7 +803,11 @@ export async function supabaseUpdateClient(
 /**
  * Supprime un client dans Supabase
  */
-export async function supabaseDeleteClient(id: string): Promise<boolean> {
+export async function supabaseDeleteClient(id: string, companyId?: string): Promise<boolean> {
+  if (companyId) {
+    const proxied = await callCompanyMutate(companyId, 'delete_client', { id });
+    if (proxied.handled) return proxied.ok;
+  }
   try {
     const supabase = createClient();
     const { error } = await supabase.from('clients').delete().eq('id', id);
@@ -706,7 +851,11 @@ export async function supabaseUpdateProduct(
 /**
  * Supprime un produit dans Supabase
  */
-export async function supabaseDeleteProduct(id: string): Promise<boolean> {
+export async function supabaseDeleteProduct(id: string, companyId?: string): Promise<boolean> {
+  if (companyId) {
+    const proxied = await callCompanyMutate(companyId, 'delete_product', { id });
+    if (proxied.handled) return proxied.ok;
+  }
   try {
     const supabase = createClient();
     const { error } = await supabase.from('products').delete().eq('id', id);
@@ -756,5 +905,17 @@ export async function supabaseUpdateCompanySubscription(
     return false;
   }
 }
+
+/**
+ * Synchronise les coordonnées de l'entreprise vers Supabase (pour tous les membres de l'équipe)
+ */
+export async function supabaseUpdateCompanyProfile(
+  companyId: string,
+  updates: Record<string, any>
+): Promise<boolean> {
+  const proxied = await callCompanyMutate(companyId, 'update_company_profile', { updates });
+  return proxied.handled && proxied.ok;
+}
+
 
 

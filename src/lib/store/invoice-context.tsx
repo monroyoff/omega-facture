@@ -6,6 +6,7 @@ import { mockClients, mockInvoices } from '@/lib/mock-data';
 import { ToastNotification, type ToastMessage } from '@/components/ui/ToastNotification';
 import {
   fetchSupabaseData,
+  fetchMyCompanyAccess,
   invalidateSyncEtag,
   getOrCreateUserCompany,
   supabaseAddInvoice,
@@ -19,7 +20,15 @@ import {
   supabaseDeleteProduct,
   supabaseAddPayment,
   supabaseUpdateCompanySubscription,
+  supabaseUpdateCompanyProfile,
 } from '@/lib/supabase/services';
+import {
+  TeamRole,
+  TeamPermissions,
+  TEAM_ROLE_LABELS,
+  getRolePermissions,
+  normalizeTeamRole,
+} from '@/lib/team/types';
 import { createClient } from '@/lib/supabase/client';
 import {
   UEMOA_COUNTRIES,
@@ -263,6 +272,8 @@ export interface UserProfile {
   phone?: string;
   authMethod?: 'email' | 'phone';
   role: string;
+  teamRole?: TeamRole;
+  isCompanyOwner?: boolean;
   organization: string;
   avatar: string;
   country?: string;
@@ -513,6 +524,8 @@ interface InvoiceContextType {
   defaultVatRate: number;
   availableVatRates: VatRateOption[];
   setUserCountry: (country: string) => void;
+  memberRole: TeamRole;
+  permissions: TeamPermissions;
 }
 
 const initialProducts: Product[] = [];
@@ -675,6 +688,39 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setInvoices(reconciledInvoices);
         setPayments(remote.payments);
 
+        // Synchronisation en direct du rôle d'équipe et des métadonnées partagées de l'entreprise
+        if (remote.memberRole || remote.companyName || remote.companyMeta) {
+          const nextTeamRole: TeamRole = remote.memberRole
+            ? normalizeTeamRole(remote.memberRole)
+            : (user.teamRole || 'owner');
+          const nextRoleLabel = remote.memberRoleLabel || TEAM_ROLE_LABELS[nextTeamRole];
+          const nextOrg = remote.companyName || remote.companyMeta?.name || user.organization;
+          const metaPatch: Partial<UserProfile> = {
+            teamRole: nextTeamRole,
+            role: nextRoleLabel,
+            isCompanyOwner: remote.isCompanyOwner ?? (nextTeamRole === 'owner'),
+            organization: nextOrg,
+            ...(remote.companyMeta?.country ? { country: remote.companyMeta.country } : {}),
+            ...(remote.companyMeta?.defaultVat !== undefined ? { defaultVatRate: remote.companyMeta.defaultVat } : {}),
+            ...(remote.companyMeta?.ifu ? { ifu: remote.companyMeta.ifu } : {}),
+            ...(remote.companyMeta?.rccm ? { rccm: remote.companyMeta.rccm } : {}),
+            ...(remote.companyMeta?.address ? { address: remote.companyMeta.address } : {}),
+            ...(remote.companyMeta?.momoNumber ? { momoNumber: remote.companyMeta.momoNumber } : {}),
+          };
+          Object.assign(user, metaPatch);
+          setCurrentUser((prev) => (prev ? { ...prev, ...metaPatch } : prev));
+          try {
+            const currentAuth = localStorage.getItem('facturo:v1:auth');
+            if (currentAuth) {
+              const parsed = JSON.parse(currentAuth);
+              if (parsed?.currentUser) {
+                parsed.currentUser = { ...parsed.currentUser, ...metaPatch };
+                localStorage.setItem('facturo:v1:auth', JSON.stringify(parsed));
+              }
+            }
+          } catch (e) {}
+        }
+
         // Synchronisation automatique de l'abonnement SaaS de la société avec gestion stricte de la durée (30j) et expiration
         const planTier: Record<SubscriptionPlan, number> = { free: 0, pro: 1, business: 2 };
         const candidatePlan: SubscriptionPlan = remote.subscriptionPlan || user.plan || 'free';
@@ -766,6 +812,7 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const isPublicPath = typeof window !== 'undefined' && (
           window.location.pathname === '/login' ||
           window.location.pathname === '/register' ||
+          window.location.pathname.startsWith('/invite') ||
           window.location.pathname === '/verify-email' ||
           window.location.pathname === '/confirm-email'
         );
@@ -833,9 +880,15 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
             const isVerified = Boolean(sbUser.confirmed_at || sbUser.email_confirmed_at || meta.email_verified);
             if (isVerified) {
               const fullName = `${meta.firstName || ''} ${meta.lastName || ''}`.trim() || meta.organization || sbUser.email?.split('@')[0] || 'Utilisateur';
-              const userCountry = meta.country || 'Bénin';
-              const userVat = meta.defaultVatRate !== undefined ? meta.defaultVatRate : getCountryStandardVatRate(userCountry);
-              const companyId = await getOrCreateUserCompany(sbUser.id, meta.organization, sbUser.email, userCountry, userVat);
+              const access = await fetchMyCompanyAccess();
+              const userCountry = access?.companyMeta?.country || meta.country || 'Bénin';
+              const userVat = access?.companyMeta?.defaultVat !== undefined
+                ? access.companyMeta.defaultVat
+                : (meta.defaultVatRate !== undefined ? meta.defaultVatRate : getCountryStandardVatRate(userCountry));
+              const companyId = (access?.found && access.companyId)
+                ? access.companyId
+                : await getOrCreateUserCompany(sbUser.id, meta.organization, sbUser.email, userCountry, userVat);
+              const resolvedRole: TeamRole = access?.role ? normalizeTeamRole(access.role) : 'owner';
               const userProfile: UserProfile = {
                 id: sbUser.id,
                 companyId,
@@ -843,10 +896,17 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 firstName: meta.firstName || fullName,
                 lastName: meta.lastName || '',
                 email: sbUser.email || '',
-                organization: meta.organization || 'Mon Entreprise',
+                organization: access?.companyName || meta.organization || 'Mon Entreprise',
                 country: userCountry,
                 defaultVatRate: userVat,
-                role: 'Administrateur / Gérant',
+                role: access?.roleLabel || TEAM_ROLE_LABELS[resolvedRole],
+                teamRole: resolvedRole,
+                isCompanyOwner: access?.isOwner ?? (resolvedRole === 'owner'),
+                plan: access?.plan || 'free',
+                ifu: access?.companyMeta?.ifu || undefined,
+                rccm: access?.companyMeta?.rccm || undefined,
+                address: access?.companyMeta?.address || undefined,
+                momoNumber: access?.companyMeta?.momoNumber || undefined,
                 avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(fullName)}&background=2563eb&color=fff&size=160&bold=true`,
                 emailVerified: true,
               };
@@ -1103,7 +1163,11 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
         const meta = (sbUser.user_metadata || {}) as Record<string, any>;
         const fullName = `${meta.firstName || ''} ${meta.lastName || ''}`.trim() || meta.organization || (isPhone ? rawInput : cleanEmail.split('@')[0]);
-        const companyId = await getOrCreateUserCompany(sbUser.id, meta.organization, authEmail);
+        const access = await fetchMyCompanyAccess();
+        const companyId = (access?.found && access.companyId)
+          ? access.companyId
+          : await getOrCreateUserCompany(sbUser.id, meta.organization, authEmail);
+        const resolvedRole: TeamRole = access?.role ? normalizeTeamRole(access.role) : 'owner';
 
         const profile: UserProfile = {
           id: sbUser.id,
@@ -1114,8 +1178,17 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           email: meta.email || (isPhone ? '' : cleanEmail),
           phone: meta.phone || (isPhone ? rawInput : undefined),
           authMethod: isPhone ? 'phone' : 'email',
-          organization: meta.organization || 'Mon Entreprise',
-          role: 'Administrateur / Gérant',
+          organization: access?.companyName || meta.organization || 'Mon Entreprise',
+          country: access?.companyMeta?.country || meta.country || 'Bénin',
+          defaultVatRate: access?.companyMeta?.defaultVat ?? meta.defaultVatRate ?? 18,
+          role: access?.roleLabel || TEAM_ROLE_LABELS[resolvedRole],
+          teamRole: resolvedRole,
+          isCompanyOwner: access?.isOwner ?? (resolvedRole === 'owner'),
+          plan: access?.plan || 'free',
+          ifu: access?.companyMeta?.ifu || undefined,
+          rccm: access?.companyMeta?.rccm || undefined,
+          address: access?.companyMeta?.address || undefined,
+          momoNumber: access?.companyMeta?.momoNumber || undefined,
           avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(fullName)}&background=2563eb&color=fff&size=160&bold=true`,
           emailVerified: true,
         };
@@ -1523,6 +1596,14 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  const memberRole: TeamRole = React.useMemo(() => {
+    return normalizeTeamRole(currentUser?.teamRole || 'owner');
+  }, [currentUser?.teamRole]);
+
+  const permissions: TeamPermissions = React.useMemo(() => {
+    return getRolePermissions(memberRole);
+  }, [memberRole]);
+
   const updateUserProfile = (updates: Partial<UserProfile>) => {
     setCurrentUser((prev) => {
       if (!prev) return null;
@@ -1534,6 +1615,10 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
         saveUserToRegistry(updated);
       } catch (e) {}
+      if (updated.companyId && getRolePermissions(normalizeTeamRole(updated.teamRole || 'owner')).canEditSettings) {
+        invalidateSyncEtag(updated.companyId);
+        supabaseUpdateCompanyProfile(updated.companyId, updates).catch(() => {});
+      }
       return updated;
     });
   };
@@ -1961,6 +2046,16 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Add a new invoice
   const addInvoice = (invoice: Invoice) => {
+    if (!permissions.canCreateInvoices) {
+      showToast({
+        title: 'Action non autorisée',
+        message: `Votre rôle (${TEAM_ROLE_LABELS[memberRole]}) est en lecture seule.`,
+        kind: 'warning',
+        duration: 4000,
+      });
+      return;
+    }
+
     // Gating : Si c'est une facture réelle (hors devis) et que le quota du plan gratuit (5) est atteint
     if (invoice.documentKind !== 'quote' && userPlan === 'free' && realInvoicesCount >= 5) {
       openUpgradeModal('pro');
@@ -2008,17 +2103,35 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Update an existing invoice (e.g. updating a draft or emitting it)
   const updateInvoice = (id: string, updatedFields: Partial<Invoice>) => {
+    if (!permissions.canEditInvoices) {
+      showToast({
+        title: 'Action non autorisée',
+        message: `Votre rôle (${TEAM_ROLE_LABELS[memberRole]}) ne permet pas de modifier cette facture.`,
+        kind: 'warning',
+        duration: 4000,
+      });
+      return;
+    }
     const updated = invoices.map((inv) => (inv.id === id ? { ...inv, ...updatedFields } : inv));
     saveInvoices(updated);
 
-    // Synchronisation Supabase
-    supabaseUpdateInvoice(id, updatedFields).catch((err) => {
+    // Synchronisation Supabase (propriétaire ou collaborateur)
+    supabaseUpdateInvoice(id, updatedFields, undefined, currentUser?.companyId).catch((err) => {
       console.warn("[InvoiceContext] Échec mise à jour facture Supabase :", err);
     });
   };
 
   // Delete an invoice or quote
   const deleteInvoice = (id: string) => {
+    if (!permissions.canDeleteInvoices) {
+      showToast({
+        title: 'Suppression restreinte',
+        message: `Seul un Administrateur ou le Gérant peut supprimer une facture (rôle actuel : ${TEAM_ROLE_LABELS[memberRole]}).`,
+        kind: 'warning',
+        duration: 4500,
+      });
+      return;
+    }
     const target = invoices.find((inv) => inv.id === id);
     const updated = invoices.filter((inv) => inv.id !== id);
     saveInvoices(updated);
@@ -2035,8 +2148,8 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     } catch (e) {}
 
-    // Synchronisation Supabase
-    supabaseDeleteInvoice(id, target?.number).catch((err) => {
+    // Synchronisation Supabase (propriétaire ou collaborateur)
+    supabaseDeleteInvoice(id, target?.number, currentUser?.companyId).catch((err) => {
       console.warn("[InvoiceContext] Échec suppression facture Supabase :", err);
     });
   };
@@ -2109,7 +2222,8 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         status: targetStatus,
         notes: convertedNotes,
       },
-      originalQuoteNum
+      originalQuoteNum,
+      currentUser?.companyId
     ).catch((err) => {
       console.warn("[InvoiceContext] Échec conversion devis en facture Supabase :", err);
     });
@@ -2156,15 +2270,24 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     saveInvoices(updatedInvoices);
 
     // Synchronisation Supabase
-    supabaseUpdateClient(id, updatedFields).catch((err) => {
+    supabaseUpdateClient(id, updatedFields, currentUser?.companyId).catch((err) => {
       console.warn("[InvoiceContext] Échec mise à jour client Supabase :", err);
     });
   };
 
   const deleteClient = (id: string) => {
+    if (!permissions.canDeleteClients) {
+      showToast({
+        title: 'Suppression restreinte',
+        message: `Seul un Administrateur ou le Gérant peut supprimer un client.`,
+        kind: 'warning',
+        duration: 4000,
+      });
+      return;
+    }
     const updated = clients.filter((c) => c.id !== id);
     saveClients(updated);
-    supabaseDeleteClient(id).catch((err) => {
+    supabaseDeleteClient(id, currentUser?.companyId).catch((err) => {
       console.warn("[InvoiceContext] Échec suppression client Supabase :", err);
     });
   };
@@ -2192,15 +2315,33 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const deleteProduct = (id: string) => {
+    if (!permissions.canManageProducts) {
+      showToast({
+        title: 'Action non autorisée',
+        message: 'Votre rôle ne permet pas de supprimer un produit du catalogue.',
+        kind: 'warning',
+        duration: 4000,
+      });
+      return;
+    }
     const updated = products.filter((p) => p.id !== id);
     saveProducts(updated);
-    supabaseDeleteProduct(id).catch((err) => {
+    supabaseDeleteProduct(id, currentUser?.companyId).catch((err) => {
       console.warn('[InvoiceContext] Échec suppression produit Supabase :', err);
     });
   };
 
   // Add payment
   const addPayment = (payData: Omit<PaymentRecord, 'id'> & { id?: string }) => {
+    if (!permissions.canRecordPayments) {
+      showToast({
+        title: 'Action réservée à la comptabilité',
+        message: `Votre rôle (${TEAM_ROLE_LABELS[memberRole]}) ne permet pas d’enregistrer des encaissements.`,
+        kind: 'warning',
+        duration: 4500,
+      });
+      return;
+    }
     const newId = payData.id && payData.id.length === 36
       ? payData.id
       : (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `pay-${Date.now()}`);
@@ -2540,6 +2681,8 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         defaultVatRate,
         availableVatRates,
         setUserCountry,
+        memberRole,
+        permissions,
       }}
     >
       {children}
