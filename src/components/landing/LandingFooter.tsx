@@ -126,11 +126,19 @@ export const LandingFooter: React.FC = () => {
         </div>
 
         {/* Copyright & Bottom Links */}
-        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-gray-500">
+        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-gray-400">
           <p>© 2026 OmegaFacture Technologies. Tous droits réservés.</p>
           <div className="flex items-center gap-6">
-            <span className="hover:text-gray-400 transition-colors">Abidjan • Cotonou • Dakar • Douala</span>
+            <span className="hover:text-gray-300 transition-colors">Abidjan • Cotonou • Dakar • Douala</span>
           </div>
+        </div>
+
+        {/* Signature miniature tout en bas de la Landing Page (contraste élevé sur fond sombre + dégagement mobile) */}
+        <div className="mt-6 pt-4 pb-14 sm:pb-2 border-t border-white/10 text-center">
+          <p className="text-[11px] tracking-wide text-slate-300 font-medium">
+            Créé au <span className="text-emerald-300 font-semibold">Bénin</span> pour l&apos;Afrique et Diaspora par{' '}
+            <span className="text-white font-bold">Johane VOGLOSSOU</span>
+          </p>
         </div>
       </div>
     </footer>
