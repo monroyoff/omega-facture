@@ -133,9 +133,9 @@ export const LandingFooter: React.FC = () => {
           </div>
         </div>
 
-        {/* Signature miniature tout en bas de la Landing Page (contraste élevé sur fond sombre + dégagement mobile) */}
-        <div className="mt-6 pt-4 pb-14 sm:pb-2 border-t border-white/10 text-center">
-          <p className="text-[11px] tracking-wide text-slate-300 font-medium">
+        {/* Signature miniature tout en bas de la Landing Page (1 seule ligne stricte, contraste élevé + dégagement mobile) */}
+        <div className="mt-6 pt-4 pb-14 sm:pb-2 border-t border-white/10 text-center overflow-hidden">
+          <p className="text-[clamp(8.5px,2.55vw,11px)] tracking-normal sm:tracking-wide text-slate-300 font-medium whitespace-nowrap">
             Créé au <span className="text-emerald-300 font-semibold">Bénin</span> pour l&apos;Afrique et Diaspora par{' '}
             <span className="text-white font-bold">Johane VOGLOSSOU</span>
           </p>
