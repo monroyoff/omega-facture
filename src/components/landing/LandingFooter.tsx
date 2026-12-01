@@ -11,10 +11,12 @@ export const LandingFooter: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-5 gap-10 pb-12 border-b border-gray-800">
           {/* Brand Summary Column */}
           <div className="md:col-span-2">
-            <Link href="/" className="flex items-center gap-2 mb-4 group">
-              <div className="w-8 h-8 rounded-lg bg-brand-600 flex items-center justify-center text-white font-extrabold text-base shadow-lg shadow-brand-600/30 transition-transform group-hover:scale-105">
-                Ω
-              </div>
+            <Link href="/" className="flex items-center gap-2.5 mb-4 group">
+              <img
+                src="/icons/logo-shield.png"
+                alt="OMEGA FACTURE"
+                className="w-9 h-9 rounded-xl object-cover shadow-lg shadow-brand-600/30 transition-transform group-hover:scale-105 ring-1 ring-white/20"
+              />
               <span className="text-xl font-black text-brand-400">
                 OmegaFacture
               </span>

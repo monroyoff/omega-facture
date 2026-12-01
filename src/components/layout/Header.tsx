@@ -403,9 +403,11 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSidebar, onNewInvoice, hid
           </button>
 
           <Link href="/dashboard" className="flex items-center gap-2 shrink-0">
-            <div className="w-7 h-7 rounded-lg bg-brand-600 flex items-center justify-center text-white font-black text-xs shadow-md shadow-brand-600/20 shrink-0">
-              Ω
-            </div>
+            <img
+              src="/icons/logo-shield.png"
+              alt="OMEGA FACTURE"
+              className="w-8 h-8 rounded-xl object-cover shadow-md shadow-brand-600/20 shrink-0 ring-1 ring-white/15"
+            />
             <span className="font-black text-xs text-brand-600 dark:text-brand-400 hidden min-[360px]:inline sm:hidden tracking-tight">
               OMEGA FACTURE
             </span>

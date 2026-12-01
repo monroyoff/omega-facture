@@ -527,9 +527,11 @@ export const ExportPaymentsModal: React.FC<ExportPaymentsModalProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-6 border-b border-slate-200 dark:border-slate-800">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-xl bg-brand-600 text-white font-black flex items-center justify-center text-sm shadow-md shadow-brand-600/20">
-                    Ω
-                  </div>
+                  <img
+                    src="/icons/logo-shield.png"
+                    alt="OMEGA FACTURE"
+                    className="w-8 h-8 rounded-xl object-cover shadow-md shadow-brand-600/20"
+                  />
                   <span className="text-xl font-black text-brand-600 dark:text-brand-400 tracking-tight">
                     OMEGA FACTURE
                   </span>

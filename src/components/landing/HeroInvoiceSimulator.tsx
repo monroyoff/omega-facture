@@ -132,22 +132,20 @@ export const HeroInvoiceSimulator: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setDocKind('quote')}
-                className={`px-3 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${
-                  docKind === 'quote'
-                    ? 'bg-white dark:bg-[#111622] text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
+                className={`px-3 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${docKind === 'quote'
+                  ? 'bg-white dark:bg-[#111622] text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
               >
                 Devis PRO
               </button>
               <button
                 type="button"
                 onClick={() => setDocKind('invoice')}
-                className={`px-3 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${
-                  docKind === 'invoice'
-                    ? 'bg-white dark:bg-[#111622] text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
+                className={`px-3 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${docKind === 'invoice'
+                  ? 'bg-white dark:bg-[#111622] text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
               >
                 Facture #FAC-2025-0104
               </button>
@@ -157,16 +155,14 @@ export const HeroInvoiceSimulator: React.FC = () => {
           {/* Document Action Buttons */}
           <div className="flex items-center gap-2">
             <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${
-                docKind === 'invoice'
-                  ? 'bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800'
-                  : 'bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-950/40 dark:border-amber-800'
-              }`}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${docKind === 'invoice'
+                ? 'bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800'
+                : 'bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-950/40 dark:border-amber-800'
+                }`}
             >
               <span
-                className={`w-2 h-2 rounded-full animate-pulse ${
-                  docKind === 'invoice' ? 'bg-emerald-500' : 'bg-amber-500'
-                }`}
+                className={`w-2 h-2 rounded-full animate-pulse ${docKind === 'invoice' ? 'bg-emerald-500' : 'bg-amber-500'
+                  }`}
               ></span>
               <span>{docKind === 'invoice' ? 'Payée' : 'En attente validation'}</span>
             </span>
@@ -197,9 +193,11 @@ export const HeroInvoiceSimulator: React.FC = () => {
           <div className="flex flex-col sm:flex-row justify-between items-start gap-6 pb-6 border-b border-slate-100 dark:border-slate-800">
             <div>
               <div className="flex items-center gap-2 mb-2">
-                <span className="w-6 h-6 rounded-lg bg-brand-600 text-white flex items-center justify-center text-xs font-black shadow-xs">
-                  Ω
-                </span>
+                <img
+                  src="/icons/logo-shield.png"
+                  alt="OMEGA FACTURE"
+                  className="w-7 h-7 rounded-lg object-cover shadow-xs shrink-0"
+                />
                 <span className="font-bold text-slate-900 dark:text-white text-base tracking-tight">
                   Agence Horizon Dakar
                 </span>

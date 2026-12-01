@@ -113,9 +113,11 @@ function VerifyEmailContent() {
       {/* Brand Header */}
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center mb-6">
         <Link href="/" className="inline-flex items-center gap-2.5 group">
-          <div className="w-10 h-10 rounded-2xl bg-brand-600 flex items-center justify-center text-white font-black text-lg shadow-lg shadow-brand-600/25 group-hover:scale-105 transition-transform">
-            Ω
-          </div>
+          <img
+            src="/icons/logo-shield.png"
+            alt="OMEGA FACTURE"
+            className="w-11 h-11 rounded-2xl object-cover shadow-lg shadow-brand-600/25 group-hover:scale-105 transition-transform ring-1 ring-white/20"
+          />
           <div className="text-left">
             <span className="text-lg font-black text-brand-600 dark:text-brand-400 tracking-tight uppercase block">
               OMEGA FACTURE

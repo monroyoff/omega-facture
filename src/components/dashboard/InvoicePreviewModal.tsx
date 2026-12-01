@@ -356,9 +356,11 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
 
               {/* Company Logo Badge */}
               <div className="flex items-center gap-3">
-                <div className="w-10 sm:w-12 h-10 sm:h-12 rounded-2xl bg-brand-600 flex items-center justify-center text-white shadow-md shadow-brand-600/20 font-bold text-lg">
-                  Ω
-                </div>
+                <img
+                  src="/icons/logo-shield.png"
+                  alt="OMEGA FACTURE"
+                  className="w-10 sm:w-12 h-10 sm:h-12 rounded-2xl object-cover shadow-md shadow-brand-600/20 ring-1 ring-white/15"
+                />
                 <div className="text-right hidden sm:block">
                   <div className="font-extrabold text-brand-600 dark:text-brand-400 text-sm tracking-tight">
                     OMEGA FACTURE

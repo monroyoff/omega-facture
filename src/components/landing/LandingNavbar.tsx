@@ -162,18 +162,19 @@ export const LandingNavbar: React.FC = () => {
   return (
     <>
       <header
-        className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
-          scrolled
-            ? 'bg-[#F8F9FA]/95 dark:bg-[#070a0f]/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 shadow-sm'
-            : 'bg-[#F8F9FA]/85 dark:bg-[#070a0f]/85 backdrop-blur-sm border-b border-slate-200/50 dark:border-slate-800/50'
-        }`}
+        className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${scrolled
+          ? 'bg-[#F8F9FA]/95 dark:bg-[#070a0f]/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 shadow-sm'
+          : 'bg-[#F8F9FA]/85 dark:bg-[#070a0f]/85 backdrop-blur-sm border-b border-slate-200/50 dark:border-slate-800/50'
+          }`}
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-4">
           {/* Brand Logo */}
           <Link href="/" className="flex items-center gap-2.5 group shrink-0">
-            <div className="w-10 h-10 rounded-2xl bg-brand-600 flex items-center justify-center text-white font-black text-xl shadow-md shadow-brand-600/30 transition-transform duration-300 group-hover:scale-105 shrink-0">
-              Ω
-            </div>
+            <img
+              src="/icons/logo-shield.png"
+              alt="OMEGA FACTURE"
+              className="w-10 h-10 rounded-2xl object-cover shadow-md shadow-brand-600/30 transition-transform duration-300 group-hover:scale-105 shrink-0 ring-1 ring-white/20"
+            />
             <div className="flex flex-col">
               <span className="text-xl font-black tracking-tight text-brand-600 dark:text-brand-400">
                 OmegaFacture
@@ -277,9 +278,11 @@ export const LandingNavbar: React.FC = () => {
               {/* En-tête du volet mobile */}
               <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100 dark:border-slate-800">
                 <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-xl bg-brand-600 text-white flex items-center justify-center font-black text-xs shadow-xs">
-                    Ω
-                  </div>
+                  <img
+                    src="/icons/logo-shield.png"
+                    alt="OMEGA FACTURE"
+                    className="w-8 h-8 rounded-xl object-cover shadow-xs ring-1 ring-white/15 shrink-0"
+                  />
                   <span className="font-black text-sm text-brand-600 dark:text-brand-400 tracking-tight">
                     OmegaFacture
                   </span>

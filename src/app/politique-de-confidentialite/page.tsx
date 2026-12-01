@@ -22,9 +22,11 @@ export default function PolitiqueConfidentialitePage() {
             <span>Retour à l&apos;accueil</span>
           </Link>
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center text-white font-extrabold text-sm shadow-lg shadow-indigo-600/30">
-              Ω
-            </div>
+            <img
+              src="/icons/logo-shield.png"
+              alt="OMEGA FACTURE"
+              className="w-8 h-8 rounded-lg object-cover shadow-lg shadow-indigo-600/30 ring-1 ring-white/15"
+            />
             <span className="font-bold text-white tracking-tight">OMEGA FACTURE</span>
           </div>
         </div>
