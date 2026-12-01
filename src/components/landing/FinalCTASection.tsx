@@ -42,10 +42,6 @@ export const FinalCTASection: React.FC = () => {
 
           <GooglePlayBadge variant="compact" />
         </div>
-
-        <p className="text-[11px] text-gray-400 mt-4">
-          Pas de carte bancaire requise • Configuration en 2 minutes • Support WhatsApp : +229 01 95 44 44 30
-        </p>
       </div>
     </section>
   );

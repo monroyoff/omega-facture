@@ -626,9 +626,14 @@ Afin de garantir une image FinTech B2B hautement professionnelle, lisible et ori
    - Le sélecteur segmenté (*Aperçu Pro (3D)* / *Simulateur direct*) et la fenêtre de démonstration 3D sont réduits de moitié (`max-w-md sm:max-w-xl lg:max-w-2xl`), avec une barre de titre navigateur strictement sur une seule ligne (`whitespace-nowrap`, zéro retour vertical sur mobile).
 4. **Grille ROI — 4 Cartes KPI Compactes Alignées 2 par Ligne (`RoiCalculator.tsx`) :**
    - Les 4 cartes d'impact (`+15 h / mois`, `2 400 000 FCFA`, `-18 jours`, `0 erreur`) sont réduites de plus de moitié (`p-3 sm:p-3.5`, icône `w-7 h-7`, montant `text-base sm:text-lg`) et **systématiquement alignées 2 par ligne (`grid-cols-2`)** sur mobile comme sur desktop.
-5. **Assistance WhatsApp Officielle Permanente (`+229 01 95 44 44 30`) :**
+5. **Assistance WhatsApp Officielle Permanente (Sans Affichage Brut du Numéro) :**
    - Un bouton flottant d'assistance WhatsApp (`WhatsAppSupportButton.tsx`) pointant vers `https://wa.me/2290195444430` est présent en bas à gauche (`bottom-5 left-4`, sans jamais chevaucher `BackToTopButton` en bas à droite), et relayé dans le bloc `FinalCTASection`.
-6. **Ordre Stratégique de Conversion de la Landing Page (`src/app/page.tsx`) :**
+   - **Interdiction d'afficher le numéro de téléphone en texte brut** sur la Landing Page (aucune ligne « Support WhatsApp : +229... » ni info-bulle exposant le numéro). L'accès se fait proprement via les boutons « Assistance WhatsApp ».
+6. **Cartes Formules Tarifaires Compactes sur Mobile (`PricingSection.tsx`) :**
+   - Sur mobile (`< lg`), les 3 cartes de formules (`Plan Gratuit`, `Plan Pro`, `Plan Business`) sont réduites et centrées (`max-w-sm mx-auto`, `p-4`, `rounded-2xl`, prix `text-2xl`, avantages `text-xs space-y-1.5`, boutons `py-1.5 px-4 text-[11px]`) afin d'éviter toute lourdeur visuelle.
+7. **Signature Miniature en Bas de Landing Page (`LandingFooter.tsx`) :**
+   - Tout en bas du pied de page sombre (`#111113`), la mention miniature à contraste élevé `Créé au Bénin pour l'Afrique et Diaspora par Johane VOGLOSSOU` (`11px`, `text-slate-300` / `text-emerald-300` / `text-white font-bold`) dispose d'un dégagement mobile (`pb-14 sm:pb-2`) au-dessus des boutons flottants.
+8. **Ordre Stratégique de Conversion de la Landing Page (`src/app/page.tsx`) :**
    1. `HeroSection` (Proposition de valeur + CTA compacts + Aperçu 3D/Simulateur)
    2. `HowItWorksSection` (Prise en main immédiate en 3 étapes)
    3. `ProductTourSection` (Preuve visuelle des 4 piliers du logiciel)

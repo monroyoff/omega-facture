@@ -18,8 +18,8 @@ export const WhatsAppSupportButton: React.FC = () => {
       href={WHATSAPP_SUPPORT_URL}
       target="_blank"
       rel="noopener noreferrer"
-      aria-label={`Assistance WhatsApp OmegaFacture (${WHATSAPP_SUPPORT_DISPLAY})`}
-      title={`Assistance WhatsApp : ${WHATSAPP_SUPPORT_DISPLAY}`}
+      aria-label="Assistance WhatsApp OmegaFacture"
+      title="Assistance WhatsApp OmegaFacture"
       className="fixed bottom-5 left-4 sm:left-6 z-40 inline-flex items-center gap-2 px-3 py-2 sm:px-3.5 sm:py-2 rounded-full bg-[#25D366] hover:bg-[#1ebe5d] active:scale-95 text-white shadow-lg shadow-emerald-600/30 border border-white/25 transition-all duration-200 group cursor-pointer touch-manipulation"
     >
       <span className="relative flex items-center justify-center">
