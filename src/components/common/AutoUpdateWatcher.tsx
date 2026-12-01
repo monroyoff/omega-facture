@@ -73,30 +73,45 @@ export const AutoUpdateWatcher: React.FC = () => {
     }
   };
 
-  // Interroge le serveur pour vérifier l'existence d'une nouvelle version
+  // Interroge le serveur pour vérifier l'existence d'une nouvelle version (Anti-Fuite HTTP 304 = 0 octet)
   const checkForNewVersion = async () => {
     if (isReloadingRef.current) return;
     if (typeof window === 'undefined') return;
 
-    // Éviter les requêtes trop rapprochées (< 3s)
+    // ÉCONOMIE BANDE PASSANTE : aucune requête si l'onglet est caché ou hors-ligne
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    // Anti-rafale : minimum 10s entre deux vérifications
     const now = Date.now();
-    if (now - lastCheckTimestampRef.current < 3000) return;
+    if (now - lastCheckTimestampRef.current < 10000) return;
     lastCheckTimestampRef.current = now;
 
     try {
-      const response = await fetch(`/version.json?_t=${now}`, {
-        cache: 'no-store',
+      const savedEtag = sessionStorage.getItem('omega_version_etag') || '';
+      const response = await fetch('/api/version', {
+        method: 'GET',
+        cache: 'no-cache',
         headers: {
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          Pragma: 'no-cache',
+          ...(savedEtag ? { 'If-None-Match': savedEtag } : {}),
         },
       });
 
+      // ⚡ HTTP 304 Not Modified : 0 octet transféré, version strictement identique !
+      if (response.status === 304) {
+        return;
+      }
+
       if (!response.ok) return;
 
+      const serverEtag = response.headers.get('etag');
       const data = await response.json();
       const serverVersion: string = data?.version;
       const serverBuildTime: number = Number(data?.buildTime || 0);
+
+      if (serverEtag || data?.etag) {
+        sessionStorage.setItem('omega_version_etag', serverEtag || data.etag);
+      }
 
       if (!serverVersion) return;
 
@@ -150,10 +165,12 @@ export const AutoUpdateWatcher: React.FC = () => {
     // 2. Vérification immédiate au montage
     checkForNewVersion();
 
-    // 3. Heartbeat régulier toutes les 25 secondes (très léger ~100 octets via CDN)
+    // 3. Heartbeat anti-fuite toutes les 60 secondes (HTTP 304 = 0 octet, suspendu si onglet masqué)
     const intervalId = setInterval(() => {
-      checkForNewVersion();
-    }, 25000);
+      if (document.visibilityState === 'visible') {
+        checkForNewVersion();
+      }
+    }, 60000);
 
     // 4. Détection du retour au premier plan (smartphone déverrouillé, onglet réactivé)
     const handleVisibilityChange = () => {

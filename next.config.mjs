@@ -22,9 +22,9 @@ const nextConfig = {
   },
   async headers() {
     return [
-      // 1. Pages HTML et routes dynamiques : jamais de cache agressif pour garantir l'auto-mise à jour immédiate
+      // 1. Pages HTML : jamais de cache agressif (sauf routes API gérant ETag/304)
       {
-        source: '/((?!_next/static|_next/image|favicon.ico|icons|manifest.json).*)',
+        source: '/((?!_next/static|_next/image|api/sync|api/version|favicon.ico|icons|manifest.json).*)',
         headers: [
           {
             key: 'Cache-Control',
@@ -100,13 +100,23 @@ const nextConfig = {
           },
         ],
       },
-      // 6. Endpoint API de versioning
+      // 6. Endpoint API de versioning (revalidation conditionnelle ETag / HTTP 304 = 0 octet)
       {
         source: '/api/version',
         headers: [
           {
             key: 'Cache-Control',
-            value: 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0',
+            value: 'public, no-cache, must-revalidate',
+          },
+        ],
+      },
+      // 7. Endpoint API de synchronisation anti-fuite (ETag / HTTP 304 = 0 octet)
+      {
+        source: '/api/sync',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'private, no-cache, must-revalidate',
           },
         ],
       },

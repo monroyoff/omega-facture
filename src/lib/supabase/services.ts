@@ -80,9 +80,25 @@ export async function getOrCreateUserCompany(
 }
 
 /**
- * Charge l'ensemble des données depuis Supabase
+ * Invalide l'ETag de synchronisation local d'une société après une écriture
  */
-export async function fetchSupabaseData(companyId?: string): Promise<{
+export function invalidateSyncEtag(companyId?: string) {
+  if (typeof window === 'undefined') return;
+  try {
+    const targetCompanyId = companyId || DEFAULT_COMPANY_ID;
+    localStorage.removeItem(`facturo:v1:${targetCompanyId}:sync_etag`);
+  } catch {}
+}
+
+/**
+ * Charge l'ensemble des données via /api/sync avec support natif ETag + HTTP 304 Not Modified (0 octet transféré)
+ * Bascule automatiquement sur le client Supabase direct si l'endpoint API est indisponible.
+ */
+export async function fetchSupabaseData(
+  companyId?: string,
+  forceFull: boolean = false
+): Promise<{
+  notModified?: boolean;
   clients: Client[];
   products: Product[];
   invoices: Invoice[];
@@ -91,8 +107,66 @@ export async function fetchSupabaseData(companyId?: string): Promise<{
   subscriptionStatus?: string;
   subscriptionUpdatedAt?: string;
 } | null> {
+  const targetCompanyId = companyId || DEFAULT_COMPANY_ID;
+
+  // 1. Voie prioritaire Anti-Fuite : GET /api/sync avec If-None-Match + Bearer JWT -> HTTP 304 Not Modified (0 octet)
+  if (typeof window !== 'undefined') {
+    try {
+      const supabaseClient = createClient();
+      const { data: sessionData } = await supabaseClient.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+
+      const etagKey = `facturo:v1:${targetCompanyId}:sync_etag`;
+      const savedEtag = !forceFull ? localStorage.getItem(etagKey) || '' : '';
+      const res = await fetch(`/api/sync?companyId=${encodeURIComponent(targetCompanyId)}`, {
+        method: 'GET',
+        cache: 'no-cache',
+        credentials: 'same-origin',
+        headers: {
+          ...(savedEtag ? { 'If-None-Match': savedEtag } : {}),
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
+      });
+
+      // ⚡ HTTP 304 Not Modified : 0 octet transféré ! Aucune donnée modifiée sur le serveur.
+      if (res.status === 304) {
+        return {
+          notModified: true,
+          clients: [],
+          products: [],
+          invoices: [],
+          payments: [],
+        };
+      }
+
+      if (res.ok) {
+        const headerEtag = res.headers.get('etag');
+        const json = await res.json();
+        if (json && json.success) {
+          const nextEtag = headerEtag || json.etag;
+          if (nextEtag) {
+            try {
+              localStorage.setItem(etagKey, nextEtag);
+            } catch {}
+          }
+          return {
+            notModified: false,
+            clients: json.clients || [],
+            products: json.products || [],
+            invoices: json.invoices || [],
+            payments: json.payments || [],
+            subscriptionPlan: json.subscriptionPlan,
+            subscriptionStatus: json.subscriptionStatus,
+            subscriptionUpdatedAt: json.subscriptionUpdatedAt,
+          };
+        }
+      }
+    } catch {
+      // Fallback silencieux vers l'interrogation Supabase directe ci-dessous
+    }
+  }
+
   try {
-    const targetCompanyId = companyId || DEFAULT_COMPANY_ID;
     const supabase = createClient();
 
     // 1. Fetch Clients

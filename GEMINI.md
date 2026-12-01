@@ -591,6 +591,26 @@ Pour accueillir les visiteurs, convertir les prospects et présenter les atouts 
 3. **Styles Séparés & Mobile-First (`src/styles/landing.css`)** :
    - Éradication des styles inline au profit de règles CSS déclaratives, de variables de couleurs et de micro-animations GPU-accélérées.
 
+---
+
+## 8. RÈGLE D'OR ANTI-FUITE DE BANDE PASSANTE & HTTP 304 NOT MODIFIED (0 OCTET TRANSFÉRÉ)
+
+Afin de protéger strictement les quotas Vercel / Supabase et d'offrir une synchronisation instantanée ultra-légère sur Web, Mobile et Android :
+
+1. **Synchronisation Conditionnelle `ETag` / `If-None-Match` sur `/api/sync` :**
+   - L'endpoint `/api/sync?companyId=<uuid>` agrège les 5 tables Supabase (`clients`, `products`, `invoices`, `payments`, `companies`) en parallèle (`Promise.all`) et calcule un **`ETag` MD5 déterministe** (sans aucun champ volatil `Date.now()` ou `serverTime`).
+   - Lorsque l'en-tête client `If-None-Match` correspond à l'ETag serveur, la route renvoie immédiatement **`HTTP 304 Not Modified`** avec un corps vide (`null`), soit **strictement 0 octet transféré**.
+   - Toute écriture locale (`saveInvoices`, `saveClients`, `saveProducts`, `savePayments`) invalide l'ETag local via `invalidateSyncEtag(companyId)` afin de garantir une resynchronisation fraîche au cycle suivant.
+2. **Versionnement Auto-Update sans Cache-Buster (`/api/version`) :**
+   - `AutoUpdateWatcher` interroge `/api/version` avec `If-None-Match` (interdiction absolue des paramètres anti-cache `?_t=...` sur `/version.json`).
+   - Si la version déployée est inchangée, `/api/version` renvoie **`HTTP 304 Not Modified` (0 octet transféré)**.
+3. **Pause Absolue sur Onglet Masqué & Anti-Rafale :**
+   - Aucune requête périodique (`AutoUpdateWatcher` ou `silentSync` dans `invoice-context.tsx`) ne doit s'exécuter lorsque `document.visibilityState !== 'visible'` ou lorsque l'appareil est hors-ligne.
+   - Intervalle de heartbeat fixé à **60 secondes** minimum, avec anti-rebond (`10s` pour `/api/version`, `15s` pour `/api/sync`) sur les événements `focus` et `visibilitychange`.
+4. **En-têtes HTTP (`next.config.mjs`) :**
+   - Les routes `/api/sync` et `/api/version` utilisent `no-cache, must-revalidate` (jamais `no-store`) pour autoriser la revalidation conditionnelle RFC 9110 `HTTP 304`.
+
+
 
 
 

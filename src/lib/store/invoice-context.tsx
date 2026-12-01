@@ -6,6 +6,7 @@ import { mockClients, mockInvoices } from '@/lib/mock-data';
 import { ToastNotification, type ToastMessage } from '@/components/ui/ToastNotification';
 import {
   fetchSupabaseData,
+  invalidateSyncEtag,
   getOrCreateUserCompany,
   supabaseAddInvoice,
   supabaseUpdateInvoice,
@@ -601,9 +602,13 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     } catch (e) {}
 
-    // Synchronisation depuis Supabase (source réelle filtrée par company_id) avec Réconciliation Inviolable
+    // Synchronisation depuis /api/sync (ETag + HTTP 304 = 0 octet) avec Réconciliation Inviolable
     try {
-      const remote = await fetchSupabaseData(companyId);
+      const remote = await fetchSupabaseData(companyId, !isSilent);
+      if (remote?.notModified) {
+        // ⚡ HTTP 304 Not Modified : données locales déjà parfaitement à jour, 0 octet transféré !
+        return;
+      }
       if (remote) {
         // Registre persistant des conversions inviolables
         let convertedMap: Record<string, { number: string }> = {};
@@ -915,13 +920,19 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return () => window.removeEventListener('storage', handleStorageChange);
   }, []);
 
-  // Synchronisation automatique en arrière-plan sans rafraîchissement manuel
+  // Synchronisation automatique anti-fuite (HTTP 304 Not Modified = 0 octet, pause stricte si onglet caché)
   useEffect(() => {
     if (!currentUser) return;
 
     let syncInProgress = false;
+    let lastSyncAt = 0;
     const silentSync = async () => {
-      if (syncInProgress || !navigator.onLine) return;
+      if (syncInProgress) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastSyncAt < 15000) return;
+      lastSyncAt = now;
       syncInProgress = true;
       try {
         await loadUserData(currentUser, true);
@@ -943,10 +954,12 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       silentSync();
     };
 
-    // 3. Heartbeat périodique (toutes les 45 secondes)
+    // 3. Heartbeat anti-fuite toutes les 60 secondes (HTTP 304 = 0 octet si rien n'a changé)
     const interval = setInterval(() => {
-      silentSync();
-    }, 45000);
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        silentSync();
+      }
+    }, 60000);
 
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('focus', handleFocus);
@@ -961,6 +974,7 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Sauvegarde des modifications dans le cache spécifique à l'utilisateur
   const saveInvoices = (newInvoices: Invoice[]) => {
     setInvoices(newInvoices);
+    invalidateSyncEtag(currentUser?.companyId);
     const key = currentUser?.companyId ? `facturo:v1:${currentUser.companyId}:invoices` : 'facturo:v1:invoices';
     try {
       localStorage.setItem(key, JSON.stringify(newInvoices));
@@ -969,6 +983,7 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const saveClients = (newClients: Client[]) => {
     setClients(newClients);
+    invalidateSyncEtag(currentUser?.companyId);
     const key = currentUser?.companyId ? `facturo:v1:${currentUser.companyId}:clients` : 'facturo:v1:clients';
     try {
       localStorage.setItem(key, JSON.stringify(newClients));
@@ -977,6 +992,7 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const saveProducts = (newProducts: Product[]) => {
     setProducts(newProducts);
+    invalidateSyncEtag(currentUser?.companyId);
     const key = currentUser?.companyId ? `facturo:v1:${currentUser.companyId}:products` : 'facturo:v1:products';
     try {
       localStorage.setItem(key, JSON.stringify(newProducts));
@@ -985,6 +1001,7 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const savePayments = (newPayments: PaymentRecord[]) => {
     setPayments(newPayments);
+    invalidateSyncEtag(currentUser?.companyId);
     const key = currentUser?.companyId ? `facturo:v1:${currentUser.companyId}:payments` : 'facturo:v1:payments';
     try {
       localStorage.setItem(key, JSON.stringify(newPayments));
