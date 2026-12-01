@@ -39,14 +39,19 @@ export function formatCurrency(amount: number | bigint, currency: string = 'FCFA
 }
 
 /**
- * Formats an ISO date string (YYYY-MM-DD) to French day/month/year format: DD/MM/YYYY
+ * Formats an ISO date or timestamp string (YYYY-MM-DD or YYYY-MM-DDTHH:mm:ss.sssZ)
+ * to French day/month/year format: DD/MM/YYYY
  * Example: "2026-10-18" -> "18/10/2026"
+ * Example: "2026-12-26T16:32:22.295Z" -> "26/12/2026"
  */
 export function formatDateFR(dateString: string): string {
   if (!dateString) return '';
-  const [year, month, day] = dateString.split('-');
+  const cleanDate = dateString.trim().includes('T')
+    ? dateString.trim().split('T')[0]
+    : dateString.trim().split(' ')[0];
+  const [year, month, day] = cleanDate.split('-');
   if (!day || !month || !year) return dateString;
-  return `${day}/${month}/${year}`;
+  return `${day.padStart(2, '0')}/${month.padStart(2, '0')}/${year}`;
 }
 
 /**
