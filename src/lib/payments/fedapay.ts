@@ -29,12 +29,8 @@ export interface FedaPayTransactionResponse {
  * Récupère la configuration FedaPay depuis les variables d'environnement
  */
 export function getFedaPayConfig() {
-  const secretKey =
-    process.env.FEDAPAY_SECRET_KEY ||
-    'sk_live_3JsUiarJe-EvU002SIYQ54yW';
-  const publicKey =
-    process.env.FEDAPAY_PUBLIC_KEY ||
-    'pk_live_wTR6s15XDHVkeABM0UPDFyx';
+  const secretKey = (process.env.FEDAPAY_SECRET_KEY || '').trim();
+  const publicKey = (process.env.FEDAPAY_PUBLIC_KEY || '').trim();
   const environment =
     process.env.FEDAPAY_ENVIRONMENT ||
     (secretKey.startsWith('sk_live_') ? 'live' : 'sandbox');
