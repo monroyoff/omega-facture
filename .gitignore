@@ -39,4 +39,7 @@ android-builds/
 # Android Keystores & Signing Secrets
 *.jks
 *.keystore
+*.p12
+*.pem
 android/keystore.properties
+android/keystore-vault/
