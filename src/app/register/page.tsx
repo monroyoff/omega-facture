@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   User,
   Building2,
@@ -17,15 +17,20 @@ import {
   ArrowRight,
   Sparkles,
   Globe,
-  Percent,
   Phone,
+  Loader2,
 } from 'lucide-react';
 import { useInvoices } from '@/lib/store/invoice-context';
 import { UEMOA_COUNTRIES, findUemoaCountry, getCountryStandardVatRate } from '@/lib/tax/uemoa-tax';
 
-export default function RegisterPage() {
+function RegisterPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { register } = useInvoices();
+
+  const rawPlan = (searchParams.get('plan') || '').toLowerCase().trim();
+  const selectedPlan: 'pro' | 'business' | null =
+    rawPlan === 'pro' || rawPlan === 'business' ? rawPlan : null;
 
   const [authMethod, setAuthMethod] = useState<'phone' | 'email'>('phone');
   const [lastName, setLastName] = useState('');
@@ -41,6 +46,15 @@ export default function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  // Stocker l'intention de plan (?plan=pro|business) pour déclencher l'upgrade après inscription
+  React.useEffect(() => {
+    if (selectedPlan) {
+      try {
+        sessionStorage.setItem('omega:pending_plan', selectedPlan);
+      } catch {}
+    }
+  }, [selectedPlan]);
+
   // Garantir des champs 100% vierges à l'ouverture, sans rémanence ni pré-remplissage
   React.useEffect(() => {
     setLastName('');
@@ -54,7 +68,7 @@ export default function RegisterPage() {
     try {
       localStorage.removeItem('facturo:v1:last_email');
       localStorage.removeItem('facturo:v1:last_registered_email');
-    } catch (e) {}
+    } catch {}
   }, []);
 
   // Password strength calculation
@@ -131,8 +145,8 @@ export default function RegisterPage() {
       setLoading(false);
       if (res.success) {
         if (!res.requiresEmailVerification) {
-          // Inscription par téléphone -> accès direct immédiat au tableau de bord !
-          router.replace('/dashboard');
+          // Inscription directe -> tableau de bord (avec upgrade automatique si ?plan=pro|business)
+          router.replace(selectedPlan ? `/dashboard?upgrade=${selectedPlan}` : '/dashboard');
         } else {
           // Inscription par email -> page de confirmation avec code
           router.push(`/verify-email?email=${encodeURIComponent(email.trim())}`);
@@ -182,6 +196,15 @@ export default function RegisterPage() {
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               Rejoignez les entreprises de la zone UEMOA et gérez vos finances avec précision.
             </p>
+            {selectedPlan && (
+              <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-50 dark:bg-brand-950/60 border border-brand-200 dark:border-brand-800 text-brand-700 dark:text-brand-300 text-xs font-bold">
+                <Sparkles className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400" />
+                <span>
+                  Formule présélectionnée :{' '}
+                  {selectedPlan === 'business' ? 'Plan Business (15 000 FCFA/mois)' : 'Plan Pro (5 000 FCFA/mois)'}
+                </span>
+              </div>
+            )}
           </div>
 
           {error && (
@@ -567,7 +590,7 @@ export default function RegisterPage() {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-3 px-4 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-bold shadow-lg shadow-brand-600/25 active:scale-98 transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-70"
+                className="w-full py-3 px-4 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-bold shadow-lg shadow-brand-600/25 active:scale-[0.98] transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-70"
               >
                 {loading ? (
                   <>
@@ -606,9 +629,23 @@ export default function RegisterPage() {
 
         {/* Footer */}
         <div className="mt-6 text-center text-xs text-slate-400">
-          <span>© 2026 OMEGA FACTURE • Tous droits réservés</span>
+          <span>© {new Date().getFullYear()} OMEGA FACTURE • Tous droits réservés</span>
         </div>
       </div>
     </div>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#F8F9FA] dark:bg-[#070a0f] flex items-center justify-center">
+          <Loader2 className="w-8 h-8 animate-spin text-brand-600" />
+        </div>
+      }
+    >
+      <RegisterPageContent />
+    </Suspense>
   );
 }

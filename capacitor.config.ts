@@ -5,14 +5,24 @@ const config: CapacitorConfig = {
   appName: 'OMEGA FACTURE',
   webDir: 'public',
   server: {
-    url: 'https://www.omegafacture.site',
+    url: 'https://omegafacture.site',
     cleartext: false,
     androidScheme: 'https',
+    errorPath: 'offline.html',
+    allowNavigation: [
+      'omegafacture.site',
+      'www.omegafacture.site',
+      '*.fedapay.com',
+      'checkout.fedapay.com',
+      'process.fedapay.com',
+      '*.supabase.co',
+    ],
   },
   android: {
     allowMixedContent: false,
-    captureInput: true,
+    captureInput: false,
     webContentsDebuggingEnabled: false,
+    appendUserAgent: 'OmegaFactureAndroid/1.0',
   },
 };
 

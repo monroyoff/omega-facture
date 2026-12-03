@@ -2,23 +2,30 @@
 
 import React, { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
+import { Loader2 } from 'lucide-react';
 import { useInvoices } from '@/lib/store/invoice-context';
 
 const PUBLIC_PATHS = [
   '/',
   '/login',
   '/register',
-  '/invite',
   '/verify-email',
   '/confirm-email',
-  '/auth/confirm',
+  '/auth',
+  '/reset-password',
+  '/invite',
+  '/privacy',
+  '/politique-de-confidentialite',
+  '/delete-account',
+  '/suppression-donnees',
+  '/support',
   '/payments/callback',
   '/payments/cancel',
-  '/api/',
+  '/api',
 ];
 
 export const AuthGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const pathname = usePathname();
+  const pathname = usePathname() || '/';
   const router = useRouter();
   const { isAuthenticated, authLoading, currentUser, pendingVerificationUser } = useInvoices();
   const [mounted, setMounted] = useState(false);
@@ -58,19 +65,30 @@ export const AuthGuard: React.FC<{ children: React.ReactNode }> = ({ children })
     }
   }, [mounted, authLoading, isAuthenticated, currentUser, pendingVerificationUser, pathname, isPublic, router]);
 
-  // Route publique : rendu direct sans blocage
+  // Route publique (y compris '/', pages légales, support, auth) : rendu direct sans aucun blocage
   if (isPublic) {
     return <>{children}</>;
   }
 
-  // Avant le montage côté client : rendre le contenu directement pour éviter tout blocage SSR
-  if (!mounted) {
-    return <>{children}</>;
-  }
-
-  // Si non authentifié sur une route protégée : la redirection vers /login s'exécute, aucun écran de blocage persistant
-  if (!isAuthenticated || !currentUser || !currentUser.emailVerified) {
-    return null;
+  // Route protégée : ne JAMAIS rendre les enfants tant que la session n'est pas montée, résolue et vérifiée
+  if (!mounted || authLoading || !isAuthenticated || !currentUser || !currentUser.emailVerified) {
+    return (
+      <div className="min-h-screen bg-[#F8F9FA] dark:bg-[#070a0f] flex flex-col items-center justify-center p-6 gap-4">
+        <div className="w-12 h-12 rounded-2xl bg-brand-600/10 border border-brand-500/20 flex items-center justify-center shadow-sm">
+          <Loader2 className="w-6 h-6 animate-spin text-brand-600 dark:text-brand-400" />
+        </div>
+        <div className="text-center">
+          <p className="text-sm font-bold text-slate-800 dark:text-slate-100 tracking-tight">
+            OMEGA FACTURE
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            {!mounted || authLoading
+              ? 'Vérification de votre session sécurisée...'
+              : 'Redirection vers la connexion...'}
+          </p>
+        </div>
+      </div>
+    );
   }
 
   return <>{children}</>;

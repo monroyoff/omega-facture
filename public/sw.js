@@ -1,19 +1,21 @@
-// OMEGA FACTURE Service Worker v2.0
-// Système de mise à jour automatique & purge de cache immédiate
-const CACHE_NAME = 'omega-facture-cache-v2';
+// OMEGA FACTURE Service Worker v3.0
+// Stratégie anti-fuite bande passante : Cache-First pour les assets statiques,
+// Network-First + /offline.html pour les navigations HTML, zéro reload forcé à la 1re visite.
+const CACHE_NAME = 'omega-facture-cache-v3';
 const PRECACHE_ASSETS = [
-  '/manifest.json',
+  '/offline.html',
+  '/icons/favicon-48x48.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
+  '/icons/logo-shield.png',
 ];
 
 self.addEventListener('install', (event) => {
-  // Activation immédiate sans attendre la fermeture des onglets ouverts
-  self.skipWaiting();
+  // Ne PAS appeler self.skipWaiting() ici pour éviter tout rechargement brutal dès la 1re visite
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
       return cache.addAll(PRECACHE_ASSETS).catch((err) => {
-        console.warn('[SW v2] Precache partiel:', err);
+        console.warn('[SW v3] Precache partiel:', err);
       });
     })
   );
@@ -21,25 +23,16 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => {
-      // Purge absolue de TOUS les anciens caches (y compris v1)
-      return Promise.all(
-        keys.filter((key) => key !== CACHE_NAME).map((key) => {
-          console.log('[SW v2] Suppression ancien cache :', key);
-          return caches.delete(key);
-        })
-      );
-    }).then(() => {
-      // Prise de contrôle immédiate de tous les onglets / WebView actifs
-      return self.clients.claim();
-    }).then(() => {
-      // Informer les pages ouvertes qu'une nouvelle version a pris le relais
-      return self.clients.matchAll({ type: 'window' }).then((clients) => {
-        clients.forEach((client) => {
-          client.postMessage({ type: 'SW_ACTIVATED', cache: CACHE_NAME });
-        });
-      });
-    })
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key !== CACHE_NAME)
+            .map((key) => caches.delete(key))
+        )
+      )
+      .then(() => self.clients.claim())
   );
 });
 
@@ -50,46 +43,91 @@ self.addEventListener('message', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  const url = event.request.url;
+  const req = event.request;
+  if (req.method !== 'GET') return;
 
-  // Contournement direct pour les vérifications de version, API, paiements et Supabase
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(req.url);
+  } catch {
+    return;
+  }
+
+  // Contournement direct pour les requêtes externes, API, versions, paiements et Supabase
   if (
-    event.request.method !== 'GET' ||
-    url.includes('version.json') ||
-    url.includes('/api/') ||
-    url.includes('fedapay.com') ||
-    url.includes('paydunya.com') ||
-    url.includes('supabase.co')
+    parsedUrl.origin !== self.location.origin ||
+    parsedUrl.pathname.startsWith('/api/') ||
+    parsedUrl.pathname.includes('version.json') ||
+    req.url.includes('fedapay.com') ||
+    req.url.includes('paydunya.com') ||
+    req.url.includes('supabase.co')
   ) {
     return;
   }
 
-  // Stratégie NETWORK-FIRST universelle :
-  // Toujours charger la dernière version fraîche depuis le serveur en priorité.
-  // En cas d'indisponibilité réseau (hors-ligne), utiliser le cache de secours.
-  event.respondWith(
-    fetch(event.request)
-      .then((networkResponse) => {
-        if (networkResponse && networkResponse.status === 200) {
-          // Les pages HTML ne sont pas stockées dans le cache persistant afin de garantir
-          // une mise à jour instantanée sans résidu dès chaque déploiement.
-          const isHtml = networkResponse.headers.get('content-type')?.includes('text/html');
-          if (!isHtml) {
+  const pathname = parsedUrl.pathname;
+
+  // 1. CACHE-FIRST pour les ressources statiques & médias (économie maximale de bande passante)
+  const isStaticAsset =
+    pathname.startsWith('/_next/static/') ||
+    pathname.startsWith('/images/') ||
+    pathname.startsWith('/icons/');
+
+  if (isStaticAsset) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
             const responseToCache = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(event.request, responseToCache);
-            });
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, responseToCache));
+          }
+          return networkResponse;
+        });
+      })
+    );
+    return;
+  }
+
+  // 2. NETWORK-FIRST pour les navigations HTML avec secours garanti vers /offline.html
+  const isNavigation =
+    req.mode === 'navigate' ||
+    (req.headers.get('accept') || '').includes('text/html');
+
+  if (isNavigation) {
+    event.respondWith(
+      fetch(req).catch(async () => {
+        const offlinePage = await caches.match('/offline.html');
+        if (offlinePage) return offlinePage;
+        return new Response('Vous êtes actuellement hors ligne. Veuillez réessayer.', {
+          status: 503,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        });
+      })
+    );
+    return;
+  }
+
+  // 3. Autres ressources même origine : Network-First avec cache de secours
+  event.respondWith(
+    fetch(req)
+      .then((networkResponse) => {
+        if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+          const contentType = networkResponse.headers.get('content-type') || '';
+          if (!contentType.includes('text/html')) {
+            const responseToCache = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, responseToCache));
           }
         }
         return networkResponse;
       })
       .catch(async () => {
-        const cached = await caches.match(event.request);
+        const cached = await caches.match(req);
         if (cached) return cached;
-        if (event.request.headers.get('accept')?.includes('text/html')) {
-          return caches.match('/dashboard') || caches.match('/');
-        }
-        return new Response('Contenu indisponible hors-ligne', { status: 503 });
+        return new Response('Contenu indisponible hors-ligne', {
+          status: 503,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        });
       })
   );
 });

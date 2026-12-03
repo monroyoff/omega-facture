@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo } from 'react';
-import { BarChart3, PieChart, ArrowUpRight, ArrowRight } from 'lucide-react';
+import { BarChart3, PieChart, ArrowUpRight, ArrowDownRight, ArrowRight, Minus } from 'lucide-react';
 import { formatFCFA } from '@/lib/money/format';
 import { useInvoices } from '@/lib/store/invoice-context';
 
@@ -18,36 +18,26 @@ export const RevenueOverview: React.FC<RevenueOverviewProps> = ({
 }) => {
   const { invoices, selectedPeriod, setSelectedPeriod, periodLabel, periodKPIs } = useInvoices();
 
-  const currentYear = useMemo(() => new Date().getFullYear(), []);
-
-  const monthToPeriodMap: Record<string, string> = useMemo(() => ({
-    Jan: `${currentYear}-01`,
-    Fév: `${currentYear}-02`,
-    Mar: `${currentYear}-03`,
-    Avr: `${currentYear}-04`,
-    Mai: `${currentYear}-05`,
-    Juin: `${currentYear}-06`,
-    Juil: `${currentYear}-07`,
-    Août: `${currentYear}-08`,
-    Sept: `${currentYear}-09`,
-    Oct: `${currentYear}-10`,
-    Nov: `${currentYear}-11`,
-    Déc: `${currentYear}-12`,
-  }), [currentYear]);
-
-  const monthlyRevenueData = React.useMemo(() => {
+  // 6 derniers mois glissants exacts (gère correctement le chevauchement d'année en janvier/février)
+  const monthlyRevenueData = useMemo(() => {
     const now = new Date();
-    const curM = now.getMonth(); // 0-indexed
+    const curYear = now.getFullYear();
+    const curMonth = now.getMonth(); // 0-indexed
     const monthShorts = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sept', 'Oct', 'Nov', 'Déc'];
 
-    // Rolling 6 à 7 mois centrés sur le mois en cours
-    const startIdx = Math.max(0, curM - 5);
-    const endIdx = Math.min(11, Math.max(curM, 5));
-
-    const months = [];
-    for (let i = startIdx; i <= endIdx; i++) {
-      const mStr = String(i + 1).padStart(2, '0');
-      months.push({ key: `${currentYear}-${mStr}`, month: monthShorts[i] });
+    const months: { key: string; month: string; year: number; displayLabel: string }[] = [];
+    for (let offset = 5; offset >= 0; offset--) {
+      const d = new Date(curYear, curMonth - offset, 1);
+      const y = d.getFullYear();
+      const mIdx = d.getMonth();
+      const mStr = String(mIdx + 1).padStart(2, '0');
+      const shortName = monthShorts[mIdx];
+      months.push({
+        key: `${y}-${mStr}`,
+        month: shortName,
+        year: y,
+        displayLabel: y !== curYear ? `${shortName} ${String(y).slice(-2)}` : shortName,
+      });
     }
 
     return months.map((m) => {
@@ -56,49 +46,62 @@ export const RevenueOverview: React.FC<RevenueOverviewProps> = ({
           (!inv.documentKind || inv.documentKind === 'invoice') &&
           !inv.number.startsWith('DEV-') &&
           inv.status !== 'draft' &&
-          inv.issueDate.startsWith(m.key)
+          (inv.issueDate || '').startsWith(m.key)
       );
-      const amount = monthInvoices.reduce((sum, inv) => sum + inv.total, 0);
-      return { month: m.month, amount, periodKey: m.key };
+      const amount = monthInvoices.reduce((sum, inv) => sum + (inv.total || 0), 0);
+      return {
+        month: m.month,
+        year: m.year,
+        displayLabel: m.displayLabel,
+        amount,
+        periodKey: m.key,
+      };
     });
-  }, [invoices, currentYear]);
+  }, [invoices]);
 
   const rawMax = Math.max(...monthlyRevenueData.map((d) => d.amount), 0);
   const maxAmount = rawMax > 0 ? rawMax : 1;
 
-  // Determine active month in chart
-  const activeMonthCode = useMemo(() => {
+  // Determine active periodKey in chart
+  const activePeriodKey = useMemo(() => {
     const clean = selectedPeriod.replace('month:', '');
-    for (const [code, pId] of Object.entries(monthToPeriodMap)) {
-      if (clean === pId || selectedPeriod.startsWith(`day:${pId}`)) {
-        return code;
+    for (const item of monthlyRevenueData) {
+      if (clean === item.periodKey || selectedPeriod.startsWith(`day:${item.periodKey}`)) {
+        return item.periodKey;
       }
     }
     return '';
-  }, [selectedPeriod, monthToPeriodMap]);
+  }, [selectedPeriod, monthlyRevenueData]);
 
-  const handleBarClick = (month: string) => {
-    const periodId = monthToPeriodMap[month];
-    if (periodId) {
-      setSelectedPeriod(periodId);
-      onMonthClick?.(periodId);
-      const el = document.getElementById('invoices-section');
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
+  const handleBarClick = (periodKey: string) => {
+    if (!periodKey) return;
+    setSelectedPeriod(periodKey);
+    onMonthClick?.(periodKey);
+    const el = document.getElementById('invoices-section');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
 
   const totalSum = periodKPIs.totalPaid + periodKPIs.totalPending + periodKPIs.totalOverdue;
-  const paidPct = totalSum > 0 ? Math.round((periodKPIs.totalPaid / totalSum) * 100) : 100;
-  const pendingPct = totalSum > 0 ? Math.round((periodKPIs.totalPending / totalSum) * 100) : 0;
-  const overduePct = totalSum > 0 ? Math.max(0, 100 - paidPct - pendingPct) : 0;
+  const hasReceivables = totalSum > 0;
+  const paidPct = hasReceivables ? Math.round((periodKPIs.totalPaid / totalSum) * 100) : 0;
+  const pendingPct = hasReceivables ? Math.round((periodKPIs.totalPending / totalSum) * 100) : 0;
+  const overduePct = hasReceivables ? Math.max(0, 100 - paidPct - pendingPct) : 0;
+
+  const trendVal = Number(periodKPIs.invoicedTrend) || 0;
+  const trendColorClass =
+    trendVal > 0
+      ? 'text-emerald-600 dark:text-emerald-400'
+      : trendVal < 0
+      ? 'text-rose-600 dark:text-rose-400'
+      : 'text-slate-400 dark:text-slate-500';
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
       {/* Revenue Bars (2 columns) */}
       <div className="lg:col-span-2 bg-white dark:bg-[#111622] rounded-2xl border border-slate-200/80 dark:border-slate-800/80 p-5 shadow-card">
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex items-center justify-between mb-6 gap-2">
           <div>
             <div className="flex items-center gap-2">
               <span className="p-1.5 rounded-lg bg-brand-50 dark:bg-brand-950/40 text-brand-600 dark:text-brand-400">
@@ -109,7 +112,7 @@ export const RevenueOverview: React.FC<RevenueOverviewProps> = ({
               </h3>
             </div>
             <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">
-              Recettes facturées sur les 6 derniers mois (FCFA)
+              Recettes facturées sur les 6 derniers mois glissants
             </p>
           </div>
 
@@ -121,7 +124,7 @@ export const RevenueOverview: React.FC<RevenueOverviewProps> = ({
                 document.getElementById('invoices-section')?.scrollIntoView({ behavior: 'smooth' });
               }
             }}
-            className="text-right cursor-pointer group p-1.5 -m-1.5 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
+            className="text-right cursor-pointer group p-1.5 -m-1.5 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors shrink-0"
           >
             <span className="text-xs text-slate-400 font-medium group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors flex items-center justify-end gap-1">
               <span>{periodLabel}</span>
@@ -136,17 +139,20 @@ export const RevenueOverview: React.FC<RevenueOverviewProps> = ({
         {/* Visual Bar Graph */}
         <div className="h-44 flex items-end justify-between gap-3 pt-6 pb-2 px-2 border-b border-slate-100 dark:border-slate-800/60">
           {monthlyRevenueData.map((item) => {
-            const heightPercent = rawMax > 0 && item.amount > 0 ? Math.max(Math.round((item.amount / maxAmount) * 100), 6) : 4;
-            const isSelected = item.month === activeMonthCode;
+            const heightPercent =
+              rawMax > 0 && item.amount > 0
+                ? Math.max(Math.round((item.amount / maxAmount) * 100), 6)
+                : 4;
+            const isSelected = item.periodKey === activePeriodKey;
             return (
               <div
-                key={item.month}
-                onClick={() => handleBarClick(item.month)}
+                key={item.periodKey}
+                onClick={() => handleBarClick(item.periodKey)}
                 className="flex-1 flex flex-col items-center gap-2 group relative cursor-pointer active:scale-95 transition-all"
               >
                 {/* Tooltip on hover */}
                 <div className="absolute -top-10 opacity-0 group-hover:opacity-100 transition-opacity bg-slate-900 text-white text-[10px] font-semibold py-1 px-2.5 rounded-lg pointer-events-none whitespace-nowrap shadow-lg z-20">
-                  {item.month} 2026 : {formatFCFA(item.amount)}
+                  {item.month} {item.year} : {formatFCFA(item.amount)}
                 </div>
 
                 {/* Bar */}
@@ -156,20 +162,22 @@ export const RevenueOverview: React.FC<RevenueOverviewProps> = ({
                     className={`w-full rounded-lg transition-all duration-500 ${
                       isSelected
                         ? 'bg-brand-600 shadow-md shadow-brand-600/30'
-                        : 'bg-slate-300 dark:bg-slate-700 group-hover:bg-brand-500/80'
+                        : item.amount > 0
+                        ? 'bg-slate-300 dark:bg-slate-700 group-hover:bg-brand-500/80'
+                        : 'bg-slate-200/70 dark:bg-slate-800'
                     }`}
                   />
                 </div>
 
                 {/* Month label */}
                 <span
-                  className={`text-xs font-medium transition-colors ${
+                  className={`text-xs font-medium transition-colors whitespace-nowrap ${
                     isSelected
                       ? 'text-brand-600 dark:text-brand-400 font-bold underline underline-offset-4'
                       : 'text-slate-400 dark:text-slate-500 group-hover:text-slate-700 dark:group-hover:text-slate-200'
                   }`}
                 >
-                  {item.month}
+                  {item.displayLabel}
                 </span>
               </div>
             );
@@ -177,7 +185,7 @@ export const RevenueOverview: React.FC<RevenueOverviewProps> = ({
         </div>
 
         {/* Sub-legend */}
-        <div className="flex items-center justify-between pt-4 text-xs text-slate-500">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-4 text-xs text-slate-500">
           <div className="flex items-center gap-4">
             <span className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-brand-600" />
@@ -188,9 +196,15 @@ export const RevenueOverview: React.FC<RevenueOverviewProps> = ({
               Autres mois
             </span>
           </div>
-          <span className="text-emerald-600 font-semibold flex items-center gap-1">
-            <ArrowUpRight className="w-3.5 h-3.5" />
-            {periodKPIs.invoicedTrend > 0 ? `+${periodKPIs.invoicedTrend}%` : `${periodKPIs.invoicedTrend}%`} tendance
+          <span className={`${trendColorClass} font-semibold flex items-center gap-1`}>
+            {trendVal > 0 ? (
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            ) : trendVal < 0 ? (
+              <ArrowDownRight className="w-3.5 h-3.5" />
+            ) : (
+              <Minus className="w-3.5 h-3.5" />
+            )}
+            {trendVal > 0 ? `+${trendVal}%` : `${trendVal}%`} tendance
           </span>
         </div>
 
@@ -222,23 +236,35 @@ export const RevenueOverview: React.FC<RevenueOverviewProps> = ({
             État pour : <strong>{periodLabel}</strong>
           </p>
 
-          {/* Stacked Progress Bar */}
+          {/* Stacked Progress Bar (empty state when totalSum === 0) */}
           <div className="h-3.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex mb-5 p-0.5 cursor-pointer">
-            <div
-              style={{ width: `${paidPct}%` }}
-              onClick={() => onStatusClick?.('paid')}
-              className="h-full bg-emerald-500 rounded-l-full hover:brightness-110 active:scale-95 transition-all duration-300"
-            />
-            <div
-              style={{ width: `${pendingPct}%` }}
-              onClick={() => onStatusClick?.('sent')}
-              className="h-full bg-amber-500 hover:brightness-110 active:scale-95 transition-all duration-300"
-            />
-            <div
-              style={{ width: `${overduePct}%` }}
-              onClick={() => onStatusClick?.('overdue')}
-              className="h-full bg-rose-500 rounded-r-full hover:brightness-110 active:scale-95 transition-all duration-300"
-            />
+            {hasReceivables ? (
+              <>
+                {paidPct > 0 && (
+                  <div
+                    style={{ width: `${paidPct}%` }}
+                    onClick={() => onStatusClick?.('paid')}
+                    className="h-full bg-emerald-500 first:rounded-l-full last:rounded-r-full hover:brightness-110 active:scale-95 transition-all duration-300"
+                  />
+                )}
+                {pendingPct > 0 && (
+                  <div
+                    style={{ width: `${pendingPct}%` }}
+                    onClick={() => onStatusClick?.('sent')}
+                    className="h-full bg-amber-500 first:rounded-l-full last:rounded-r-full hover:brightness-110 active:scale-95 transition-all duration-300"
+                  />
+                )}
+                {overduePct > 0 && (
+                  <div
+                    style={{ width: `${overduePct}%` }}
+                    onClick={() => onStatusClick?.('overdue')}
+                    className="h-full bg-rose-500 first:rounded-l-full last:rounded-r-full hover:brightness-110 active:scale-95 transition-all duration-300"
+                  />
+                )}
+              </>
+            ) : (
+              <div className="h-full w-full rounded-full bg-slate-200/80 dark:bg-slate-700/60" />
+            )}
           </div>
 
           {/* Breakdown items */}
@@ -296,29 +322,41 @@ export const RevenueOverview: React.FC<RevenueOverviewProps> = ({
           </div>
         </div>
 
-        {/* Quick reminder box */}
+        {/* Quick reminder / empty state box */}
         <div
           onClick={() => {
             if (periodKPIs.totalOverdue > 0) {
               onStatusClick?.('overdue');
-            } else {
+            } else if (hasReceivables) {
               onStatusClick?.('paid');
+            } else {
+              onStatusClick?.('all');
             }
           }}
-          className="mt-5 p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-900/40 text-xs text-amber-800 dark:text-amber-300 cursor-pointer hover:bg-amber-100/70 dark:hover:bg-amber-950/40 transition-all active:scale-[0.99] flex items-center justify-between group"
+          className={`mt-5 p-3 rounded-xl border text-xs cursor-pointer transition-all active:scale-[0.99] flex items-center justify-between group ${
+            periodKPIs.totalOverdue > 0
+              ? 'bg-rose-50/70 dark:bg-rose-950/20 border-rose-200/60 dark:border-rose-900/40 text-rose-800 dark:text-rose-300 hover:bg-rose-100/70'
+              : hasReceivables
+              ? 'bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-200/60 dark:border-emerald-900/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/70'
+              : 'bg-slate-50 dark:bg-slate-900/40 border-slate-200/80 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100/80'
+          }`}
         >
           <div className="flex-1 pr-2">
             {periodKPIs.totalOverdue > 0 ? (
               <>
                 <strong>Action requise :</strong> {formatFCFA(periodKPIs.totalOverdue)} de factures échues nécessitent une relance.
               </>
-            ) : (
+            ) : hasReceivables ? (
               <>
                 <strong>Excellent :</strong> Aucun retard de paiement enregistré pour {periodLabel} !
               </>
+            ) : (
+              <>
+                <strong>Aucune facturation :</strong> Aucune créance enregistrée sur {periodLabel}.
+              </>
             )}
           </div>
-          <ArrowUpRight className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+          <ArrowUpRight className="w-4 h-4 shrink-0 opacity-70 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
         </div>
 
         {/* Bottom link as requested */}

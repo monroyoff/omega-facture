@@ -8,24 +8,33 @@ export async function GET(request: NextRequest) {
   const code = searchParams.get('code');
   const token_hash = searchParams.get('token_hash');
   const type = searchParams.get('type');
-  const token = searchParams.get('token');
   const email = searchParams.get('email');
 
-  // Next destination
-  const redirectTarget = new URL('/confirm-email', origin);
-  if (token) redirectTarget.searchParams.set('token', token);
-  if (email) redirectTarget.searchParams.set('email', email);
-  redirectTarget.searchParams.set('verified', 'true');
+  const errorRedirect = new URL('/login', origin);
+  errorRedirect.searchParams.set('verified', 'false');
+  errorRedirect.searchParams.set('error', 'invalid_link');
+
+  const buildSuccessRedirect = (isRecovery: boolean) => {
+    const target = new URL(isRecovery ? '/reset-password' : '/confirm-email', origin);
+    if (!isRecovery) {
+      target.searchParams.set('verified', 'true');
+      if (email) target.searchParams.set('email', email);
+    }
+    return target.toString();
+  };
 
   if (code) {
     try {
       const supabase = createClient();
       const { error } = await supabase.auth.exchangeCodeForSession(code);
       if (!error) {
-        return NextResponse.redirect(redirectTarget.toString());
+        return NextResponse.redirect(buildSuccessRedirect(type === 'recovery'));
       }
+      console.warn('[Auth Confirm] exchangeCodeForSession failed:', error.message);
+      return NextResponse.redirect(errorRedirect.toString());
     } catch (e) {
       console.error('[Auth Confirm] Code exchange error:', e);
+      return NextResponse.redirect(errorRedirect.toString());
     }
   }
 
@@ -37,12 +46,16 @@ export async function GET(request: NextRequest) {
         token_hash,
       });
       if (!error) {
-        return NextResponse.redirect(redirectTarget.toString());
+        return NextResponse.redirect(buildSuccessRedirect(type === 'recovery'));
       }
+      console.warn('[Auth Confirm] verifyOtp failed:', error.message);
+      return NextResponse.redirect(errorRedirect.toString());
     } catch (e) {
       console.error('[Auth Confirm] verifyOtp error:', e);
+      return NextResponse.redirect(errorRedirect.toString());
     }
   }
 
-  return NextResponse.redirect(redirectTarget.toString());
+  // Paramètres manquants ou lien invalide : ne JAMAIS rediriger vers verified=true
+  return NextResponse.redirect(errorRedirect.toString());
 }

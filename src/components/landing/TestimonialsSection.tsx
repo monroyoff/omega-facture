@@ -94,6 +94,10 @@ export const TestimonialsSection: React.FC = () => {
                 <img
                   src={t.image}
                   alt={t.name}
+                  width={48}
+                  height={48}
+                  loading="lazy"
+                  decoding="async"
                   className="w-12 h-12 rounded-full object-cover ring-2 ring-brand-500/30 shadow-md shrink-0 group-hover:scale-105 transition-transform"
                 />
                 <div className="min-w-0">

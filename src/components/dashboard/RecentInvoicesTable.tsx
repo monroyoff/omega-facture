@@ -24,11 +24,12 @@ import {
   Clock,
   Sparkles,
   Calculator,
+  Lock,
 } from 'lucide-react';
 import { Invoice, InvoiceStatus } from '@/lib/types';
 import { formatFCFA, formatDateFR, getDueDateDiffDays } from '@/lib/money/format';
 import { StatusBadge } from '@/components/ui/Badge';
-import { useInvoices, getCurrentMonthPeriodId } from '@/lib/store/invoice-context';
+import { useInvoices } from '@/lib/store/invoice-context';
 import { RelanceModal } from '@/components/invoices/RelanceModal';
 import { ShareDocumentModal } from '@/components/invoices/ShareDocumentModal';
 import { generateInvoicePDF } from '@/lib/pdf/invoice-pdf';
@@ -74,10 +75,9 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
   const handleTabChange = (tab: DashboardTableTab) => {
     setInternalTab(tab);
     onTabChange?.(tab);
-    // Dès qu'on quitte un bouton/onglet pour aller sur un autre, le filtre de mois s'annule
-    // pour revenir aux données réelles du mois en cours
+    // Réinitialise uniquement le sous-filtre local de l'onglet En attente et la sélection,
+    // tout en préservant la période globale (selectedPeriod) choisie par l'utilisateur.
     setPendingMonthFilter('ALL');
-    setSelectedPeriod(getCurrentMonthPeriodId());
     setSelectedIds([]);
   };
   const [searchQuery, setSearchQuery] = useState('');
@@ -93,8 +93,23 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
   const [shareInvoice, setShareInvoice] = useState<Invoice | null>(null);
   const [actionToast, setActionToast] = useState<{ title: string; message: string } | null>(null);
 
+  const isInvoiceLockedOhada = (inv: Invoice): boolean => {
+    const isQuoteDoc = inv.documentKind === 'quote' || inv.number.startsWith('DEV-');
+    return !isQuoteDoc && (inv.status === 'paid' || (inv.amountPaid || 0) > 0);
+  };
+
   const handleConfirmDelete = () => {
     if (!invoiceToDelete) return;
+    if (isInvoiceLockedOhada(invoiceToDelete)) {
+      setInvoiceToDelete(null);
+      showToast({
+        title: 'Facture soldée : verrouillée (conformité OHADA)',
+        message: `La facture ${invoiceToDelete.number} comporte déjà un règlement et ne peut plus être supprimée.`,
+        kind: 'warning',
+        duration: 4500,
+      });
+      return;
+    }
     const isQuote = invoiceToDelete.documentKind === 'quote' || invoiceToDelete.number.startsWith('DEV-');
     const num = invoiceToDelete.number;
     deleteInvoice(invoiceToDelete.id);
@@ -122,7 +137,8 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
         companyName: compName,
         companyEmail: inv.sellerEmail || currentUser?.email || '',
         companyPhone: inv.sellerPhone || currentUser?.phone || '',
-        companyAddress: inv.sellerAddress || (currentUser?.country ? `${currentUser.country}` : 'Zone UEMOA'),
+        companyAddress: inv.sellerAddress || currentUser?.address || currentUser?.country || '',
+        companyCountry: currentUser?.country,
         companyTaxId: inv.sellerTaxId || currentUser?.ifu || '',
         signatoryName: inv.signatoryName || compName,
         signatureImage: inv.signatureImage || currentUser?.signatureImage,
@@ -192,13 +208,13 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
   }, [invoices]);
 
   // Handle switching document kind (Tous, Factures, Devis):
-  // Immediately cancels/resets all active status filters (payé, envoyé, retard, brouillons)
+  // Réinitialise l'onglet de statut et la sélection sans écraser selectedPeriod
   const handleKindChange = (kind: 'all' | 'invoice' | 'quote') => {
     setInternalKind(kind);
     onKindChange?.(kind);
-    handleTabChange('all');
+    setInternalTab('all');
+    onTabChange?.('all');
     setPendingMonthFilter('ALL');
-    setSelectedPeriod(getCurrentMonthPeriodId());
     setSelectedIds([]);
   };
 
@@ -238,10 +254,12 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
     return false;
   };
 
-  // Counts strictly calculated for the active document kind
+  // Counts strictly calculated for the active document kind (including 'all')
   const counts = useMemo(() => {
-    const targetAll = (allGlobalInvoices || []).filter((i) => (selectedKind === 'quote' ? isQuote(i) : !isQuote(i)));
-    const targetPeriod = (invoices || []).filter((i) => (selectedKind === 'quote' ? isQuote(i) : !isQuote(i)));
+    const matchesKind = (i: Invoice) =>
+      selectedKind === 'quote' ? isQuote(i) : selectedKind === 'invoice' ? !isQuote(i) : true;
+    const targetAll = (allGlobalInvoices || []).filter(matchesKind);
+    const targetPeriod = (invoices || []).filter(matchesKind);
 
     return {
       all: targetPeriod.length,
@@ -356,7 +374,8 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
 
     (allGlobalInvoices || []).forEach((inv) => {
       const isQuoteDoc = inv.documentKind === 'quote' || inv.number.startsWith('DEV-');
-      const isTarget = selectedKind === 'quote' ? isQuoteDoc : !isQuoteDoc;
+      const isTarget =
+        selectedKind === 'quote' ? isQuoteDoc : selectedKind === 'invoice' ? !isQuoteDoc : true;
       if (isTarget && (inv.status === 'sent' || isInvoiceOverdue(inv)) && inv.status !== 'paid') {
         const remaining = Math.max(0, inv.total - (inv.amountPaid || 0));
         totalPendingAll += 1;
@@ -401,7 +420,8 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
     return filteredInvoices
       .filter((inv) => {
         const isQuoteDoc = inv.documentKind === 'quote' || inv.number.startsWith('DEV-');
-        const isTarget = selectedKind === 'quote' ? isQuoteDoc : !isQuoteDoc;
+        const isTarget =
+          selectedKind === 'quote' ? isQuoteDoc : selectedKind === 'invoice' ? !isQuoteDoc : true;
         return isTarget && (inv.status === 'sent' || isInvoiceOverdue(inv)) && inv.status !== 'paid';
       })
       .reduce((sum, inv) => sum + Math.max(0, inv.total - (inv.amountPaid || 0)), 0);
@@ -572,9 +592,12 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
       inv.documentKind ||
       (inv.number.startsWith('DEV-') ? 'quote' : 'invoice');
     const docLabel = k === 'quote' ? 'votre devis' : 'votre facture';
-    const message = `Bonjour ${inv.client.name}, voici ${docLabel} ${inv.number} d'un montant de ${formatFCFA(inv.total)} émis(e) par OMEGA FACTURE. Merci de votre confiance !`;
-    const cleanPhone = inv.client.phone.replace(/[^0-9]/g, '');
-    window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`, '_blank');
+    const message = `Bonjour ${inv.client.name}, voici ${docLabel} ${inv.number} d'un montant de ${formatFCFA(inv.total, inv.currency)} émis(e) par OMEGA FACTURE. Merci de votre confiance !`;
+    const cleanPhone = (inv.client.phone || '').replace(/[^0-9]/g, '');
+    const url = cleanPhone
+      ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`
+      : `https://wa.me/?text=${encodeURIComponent(message)}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   return (
@@ -1054,6 +1077,7 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
             {filteredInvoices.map((inv) => {
               const isSelected = selectedIds.includes(inv.id);
               const isQuoteDoc = inv.documentKind === 'quote' || inv.number.startsWith('DEV-');
+              const isLockedOhada = isInvoiceLockedOhada(inv);
               const isUnpaid = !isQuoteDoc && inv.status !== 'paid' && inv.status !== 'draft';
               const diffDays = inv.dueDate ? getDueDateDiffDays(inv.dueDate) : 999;
               const shouldShowRelance = isUnpaid && diffDays <= 1;
@@ -1140,11 +1164,11 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
 
                     <div className="text-right shrink-0">
                       <div className="font-extrabold text-sm text-slate-900 dark:text-white">
-                        {formatFCFA(inv.total)}
+                        {formatFCFA(inv.total, inv.currency)}
                       </div>
                       {inv.amountPaid > 0 && inv.amountPaid < inv.total && (
                         <div className="text-[10px] text-teal-600 dark:text-teal-400 font-semibold">
-                          Payé : {formatFCFA(inv.amountPaid)}
+                          Payé : {formatFCFA(inv.amountPaid, inv.currency)}
                         </div>
                       )}
                     </div>
@@ -1206,15 +1230,24 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
                             <span>{diffDays === 1 ? 'Rappel J-1' : diffDays === 0 ? 'Relance Jour J' : 'Relancer'}</span>
                           </button>
                         )}
-                        {(inv.status === 'draft' || inv.documentKind === 'quote' || inv.number.startsWith('DEV-')) && (
+                        {!isLockedOhada && (inv.status === 'draft' || isQuoteDoc) && (
                           <Link
                             href={`/invoices/${inv.id}/edit`}
                             className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[11px] font-bold active:scale-95 transition-all shadow-2xs cursor-pointer"
-                            title={inv.documentKind === 'quote' || inv.number.startsWith('DEV-') ? 'Modifier le devis' : 'Modifier le brouillon'}
+                            title={isQuoteDoc ? 'Modifier le devis' : 'Modifier le brouillon'}
                           >
                             <Pencil className="w-3 h-3" />
                             <span>Modifier</span>
                           </Link>
+                        )}
+                        {isLockedOhada && (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700 text-[10px] font-semibold"
+                            title="Facture soldée : verrouillée (conformité OHADA)"
+                          >
+                            <Lock className="w-2.5 h-2.5" />
+                            <span>Verrouillée OHADA</span>
+                          </span>
                         )}
                         {(inv.documentKind === 'quote' || inv.number.startsWith('DEV-')) && (
                           <button
@@ -1246,14 +1279,34 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
                         >
                           <Eye className="w-3.5 h-3.5" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setInvoiceToDelete(inv)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
-                          title={`Supprimer ce ${inv.documentKind === 'quote' || inv.number.startsWith('DEV-') ? 'devis' : 'facture'}`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {isLockedOhada ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              showToast({
+                                title: 'Facture soldée : verrouillée (conformité OHADA)',
+                                message: `La facture ${inv.number} comporte déjà un règlement et ne peut être ni modifiée ni supprimée.`,
+                                kind: 'info',
+                                duration: 4000,
+                              });
+                            }}
+                            className="p-1.5 rounded-lg text-slate-300 dark:text-slate-600 cursor-not-allowed"
+                            title="Facture soldée : verrouillée (conformité OHADA)"
+                            aria-label="Facture soldée : verrouillée (conformité OHADA)"
+                          >
+                            <Lock className="w-3.5 h-3.5" />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setInvoiceToDelete(inv)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                            title={`Supprimer ${isQuoteDoc ? 'ce devis' : 'cette facture'}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={(e) => handleDownloadInvoicePDF(inv, e)}
@@ -1309,6 +1362,7 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
                 {filteredInvoices.map((inv) => {
                   const isSelected = selectedIds.includes(inv.id);
                   const isQuoteDoc = inv.documentKind === 'quote' || inv.number.startsWith('DEV-');
+                  const isLockedOhada = isInvoiceLockedOhada(inv);
                   const isUnpaid = !isQuoteDoc && inv.status !== 'paid' && inv.status !== 'draft';
                   const diffDays = inv.dueDate ? getDueDateDiffDays(inv.dueDate) : 999;
                   const shouldShowRelance = isUnpaid && diffDays <= 1;
@@ -1425,22 +1479,22 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
                         </div>
                       </td>
 
-                      {/* Total Amount & Acomptes in FCFA */}
+                      {/* Total Amount & Acomptes */}
                       <td className="py-3.5 px-3 text-right whitespace-nowrap">
                         <div className="font-bold text-slate-900 dark:text-white">
-                          {formatFCFA(inv.total)}
+                          {formatFCFA(inv.total, inv.currency)}
                         </div>
                         {inv.amountPaid > 0 && inv.amountPaid < inv.total && (
                           <>
                             <div className="text-[10px] text-teal-600 dark:text-teal-400 font-semibold">
-                              Acompte : {formatFCFA(inv.amountPaid)}
+                              Acompte : {formatFCFA(inv.amountPaid, inv.currency)}
                             </div>
                             <div className="text-[10px] text-slate-400">
-                              Reste : {formatFCFA(inv.total - inv.amountPaid)}
+                              Reste : {formatFCFA(inv.total - inv.amountPaid, inv.currency)}
                             </div>
                           </>
                         )}
-                        {inv.amountPaid >= inv.total && (
+                        {inv.amountPaid >= inv.total && inv.total > 0 && (
                           <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">
                             Soldée (100%)
                           </div>
@@ -1488,11 +1542,11 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
                       {/* Actions Menu */}
                       <td className="py-3.5 pr-5 pl-2 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1">
-                          {(inv.status === 'draft' || inv.documentKind === 'quote' || inv.number.startsWith('DEV-')) && (
+                          {!isLockedOhada && (inv.status === 'draft' || isQuoteDoc) && (
                             <Link
                               href={`/invoices/${inv.id}/edit`}
                               className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-xs font-bold hover:bg-amber-100 transition-colors shadow-2xs mr-1"
-                              title={inv.documentKind === 'quote' || inv.number.startsWith('DEV-') ? 'Modifier le devis' : 'Modifier le brouillon'}
+                              title={isQuoteDoc ? 'Modifier le devis' : 'Modifier le brouillon'}
                             >
                               <Pencil className="w-3 h-3" />
                               <span>Modifier</span>
@@ -1562,14 +1616,34 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
                           >
                             <Download className="w-3.5 h-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setInvoiceToDelete(inv)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
-                            title={`Supprimer ${inv.documentKind === 'quote' || inv.number.startsWith('DEV-') ? 'le devis' : 'la facture'}`}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {isLockedOhada ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                showToast({
+                                  title: 'Facture soldée : verrouillée (conformité OHADA)',
+                                  message: `La facture ${inv.number} comporte déjà un règlement et ne peut être ni modifiée ni supprimée.`,
+                                  kind: 'info',
+                                  duration: 4000,
+                                });
+                              }}
+                              className="p-1.5 rounded-lg text-slate-300 dark:text-slate-600 cursor-not-allowed"
+                              title="Facture soldée : verrouillée (conformité OHADA)"
+                              aria-label="Facture soldée : verrouillée (conformité OHADA)"
+                            >
+                              <Lock className="w-3.5 h-3.5" />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setInvoiceToDelete(inv)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                              title={`Supprimer ${isQuoteDoc ? 'le devis' : 'la facture'}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1712,7 +1786,7 @@ export const RecentInvoicesTable: React.FC<RecentInvoicesTableProps> = ({
 
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               Ce devis pour <strong>{quoteToConvert.client.company || quoteToConvert.client.name}</strong> d'un montant de{' '}
-              <strong>{formatFCFA(quoteToConvert.total)}</strong> va être transformé en <strong>Facture officielle</strong> avec attribution automatique d'un numéro séquentiel <code>FAC-2026-XXXX</code> et statut <strong>« Facture envoyée »</strong>.
+              <strong>{formatFCFA(quoteToConvert.total, quoteToConvert.currency)}</strong> va être transformé en <strong>Facture officielle</strong> avec attribution automatique d'un numéro séquentiel <code>FAC-{new Date().getFullYear()}-XXXX</code> et statut <strong>« Facture envoyée »</strong>.
             </p>
             <p className="text-[11px] text-brand-600 dark:text-brand-400 font-semibold bg-brand-50 dark:bg-brand-950/40 p-2.5 rounded-xl border border-brand-200/60 dark:border-brand-800/60">
               💡 Le document sortira automatiquement de la liste des Devis pour intégrer la liste officielle de vos Factures.

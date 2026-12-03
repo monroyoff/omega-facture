@@ -176,6 +176,8 @@ export const ProductTourSection: React.FC = () => {
                 <img
                   src={currentTab.image}
                   alt={currentTab.title}
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-auto object-cover transition-transform duration-500 group-hover:scale-[1.02]"
                 />
                 {/* Overlay Badge Bottom */}

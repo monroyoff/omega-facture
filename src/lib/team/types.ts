@@ -155,5 +155,6 @@ export function normalizeTeamRole(input?: string | null): TeamRole {
   if (val === 'owner' || val === 'admin' || val === 'accountant' || val === 'sales' || val === 'viewer') {
     return val;
   }
-  return 'owner';
+  // Fail-closed : un rôle inconnu ou corrompu bascule toujours en lecture seule
+  return 'viewer';
 }

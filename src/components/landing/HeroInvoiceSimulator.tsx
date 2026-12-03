@@ -18,6 +18,7 @@ interface InvoiceLine {
 }
 
 export const HeroInvoiceSimulator: React.FC = () => {
+  const currentYear = new Date().getFullYear();
   const [docKind, setDocKind] = useState<'invoice' | 'quote'>('invoice');
   const [taxRate, setTaxRate] = useState<number>(0.18);
   const [brsRate, setBrsRate] = useState<number>(0);
@@ -77,10 +78,10 @@ export const HeroInvoiceSimulator: React.FC = () => {
   };
 
   return (
-    <div className="relative max-w-5xl mx-auto" id="demo">
+    <div className="relative max-w-5xl mx-auto">
       {/* Interactive Quick Hint */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3 px-2">
-        <div className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 bg-white/90 dark:bg-[#111622]/90 backdrop-blur px-3.5 py-1.5 rounded-full border border-slate-200/80 dark:border-slate-800 shadow-xs">
+        <div className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 bg-white/90 dark:bg-[#111622]/90 backdrop-blur px-3.5 py-1.5 rounded-full border border-slate-200/80 dark:border-slate-800 shadow-sm">
           <span className="relative flex h-2 w-2">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand-600 opacity-75"></span>
             <span className="relative inline-flex rounded-full h-2 w-2 bg-brand-600"></span>
@@ -133,7 +134,7 @@ export const HeroInvoiceSimulator: React.FC = () => {
                 type="button"
                 onClick={() => setDocKind('quote')}
                 className={`px-3 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${docKind === 'quote'
-                  ? 'bg-white dark:bg-[#111622] text-slate-900 dark:text-white shadow-xs'
+                  ? 'bg-white dark:bg-[#111622] text-slate-900 dark:text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
               >
@@ -143,11 +144,11 @@ export const HeroInvoiceSimulator: React.FC = () => {
                 type="button"
                 onClick={() => setDocKind('invoice')}
                 className={`px-3 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${docKind === 'invoice'
-                  ? 'bg-white dark:bg-[#111622] text-slate-900 dark:text-white shadow-xs'
+                  ? 'bg-white dark:bg-[#111622] text-slate-900 dark:text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
               >
-                Facture #FAC-2025-0104
+                Facture #FAC-{currentYear}-0104
               </button>
             </div>
           </div>
@@ -170,7 +171,7 @@ export const HeroInvoiceSimulator: React.FC = () => {
             <button
               type="button"
               onClick={() => showFeedback('📄 Génération du document PDF certifié OHADA réussie !')}
-              className="text-xs bg-slate-900 hover:bg-black text-white font-semibold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer active:scale-95"
+              className="text-xs bg-slate-900 hover:bg-black text-white font-semibold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer active:scale-95"
             >
               <Download className="w-3.5 h-3.5" />
               <span>PDF</span>
@@ -179,7 +180,7 @@ export const HeroInvoiceSimulator: React.FC = () => {
             <button
               type="button"
               onClick={() => showFeedback('📲 Lien de règlement Wave & Orange Money préparé pour WhatsApp !')}
-              className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-3 py-1.5 rounded-lg flex items-center gap-1 transition-colors shadow-xs cursor-pointer active:scale-95"
+              className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-3 py-1.5 rounded-lg flex items-center gap-1 transition-colors shadow-sm cursor-pointer active:scale-95"
             >
               <Send className="w-3.5 h-3.5" />
               <span>WhatsApp</span>
@@ -196,7 +197,9 @@ export const HeroInvoiceSimulator: React.FC = () => {
                 <img
                   src="/icons/logo-shield.png"
                   alt="OMEGA FACTURE"
-                  className="w-7 h-7 rounded-lg object-cover shadow-xs shrink-0"
+                  loading="lazy"
+                  decoding="async"
+                  className="w-7 h-7 rounded-lg object-cover shadow-sm shrink-0"
                 />
                 <span className="font-bold text-slate-900 dark:text-white text-base tracking-tight">
                   Agence Horizon Dakar
@@ -234,7 +237,7 @@ export const HeroInvoiceSimulator: React.FC = () => {
                   NINEA / CC : 2109403 K
                 </span>
               </div>
-              <p className="text-xs text-slate-400 mt-1">Date d'émission : 18 Février 2025</p>
+              <p className="text-xs text-slate-400 mt-1">Date d&apos;émission : 18 Février {currentYear}</p>
             </div>
           </div>
 

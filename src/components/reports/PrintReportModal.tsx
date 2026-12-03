@@ -13,11 +13,7 @@ import {
   ShieldCheck,
   TrendingUp,
   AlertCircle,
-  Building,
-  Calendar,
-  Layers,
   CalendarDays,
-  Filter,
   Menu,
   ChevronDown,
   ArrowLeft,
@@ -29,11 +25,11 @@ import {
   Settings,
   Plus,
 } from 'lucide-react';
-import { formatFCFA, formatDateFR } from '@/lib/money/format';
+import { formatFCFA, formatDateFR, getDueDateDiffDays } from '@/lib/money/format';
 import { useInvoices } from '@/lib/store/invoice-context';
-import jsPDF from 'jspdf';
 import { Invoice } from '@/lib/types';
 import { downloadCSV } from '@/lib/export/csv-export';
+import { findUemoaCountry } from '@/lib/tax/uemoa-tax';
 
 function safeRoundRect(
   ctx: CanvasRenderingContext2D,
@@ -70,62 +66,55 @@ interface PrintReportModalProps {
 }
 
 type PeriodPreset =
-  | 'ALL_2026'
+  | 'ALL_YEAR'
   | 'CURRENT_MONTH'
-  | 'CURRENT_OCT_2026'
   | 'LAST_MONTH'
-  | 'LAST_SEP_2026'
-  | 'AUG_2026'
-  | 'Q4_2026'
-  | 'Q3_2026'
-  | 'Q2_2026'
-  | 'Q1_2026'
+  | 'Q4'
+  | 'Q3'
+  | 'Q2'
+  | 'Q1'
   | 'CUSTOM';
 
 export const PrintReportModal: React.FC<PrintReportModalProps> = ({
   isOpen,
   onClose,
   onOpenSidebar,
-  totalInvoiced: propTotalInvoiced,
-  totalPaid: propTotalPaid,
-  recoveryRate: propRecoveryRate,
 }) => {
   const router = useRouter();
+  const currentYear = new Date().getFullYear();
   const [navMenuOpen, setNavMenuOpen] = useState(false);
   const [successToast, setSuccessToast] = useState<string | null>(null);
-  const [selectedPreset, setSelectedPreset] = useState<PeriodPreset>('ALL_2026');
-  const [startDate, setStartDate] = useState<string>('2026-01-01');
-  const [endDate, setEndDate] = useState<string>('2026-12-31');
+  const [selectedPreset, setSelectedPreset] = useState<PeriodPreset>('ALL_YEAR');
+  const [startDate, setStartDate] = useState<string>(`${currentYear}-01-01`);
+  const [endDate, setEndDate] = useState<string>(`${currentYear}-12-31`);
   const printRef = useRef<HTMLDivElement>(null);
 
   const { invoices = [], payments = [], currentUser } = useInvoices();
 
+  const countryProfile = findUemoaCountry(currentUser?.country || 'Bénin');
   const companyName = currentUser?.organization || currentUser?.name || 'Mon Entreprise';
   const signatoryName = currentUser?.signatoryName || currentUser?.name || companyName || 'La Direction';
-  const companyTaxId = currentUser?.ifu ? `IFU : ${currentUser.ifu}` : '';
-  const companyAddress = currentUser?.address || (currentUser?.country ? `${currentUser.country}` : 'Zone UEMOA');
+  const companyTaxId = currentUser?.ifu ? `${countryProfile.code === 'FR' ? 'SIREN / TVA' : countryProfile.code === 'BE' ? 'BCE / TVA' : 'IFU'} : ${currentUser.ifu}` : '';
+  const companyAddress = currentUser?.address || currentUser?.country || '';
 
-  // Preset definitions
   const handleSelectPreset = (preset: PeriodPreset) => {
     setSelectedPreset(preset);
     const now = new Date();
     const curY = now.getFullYear();
     const curM = now.getMonth();
     switch (preset) {
-      case 'ALL_2026':
+      case 'ALL_YEAR':
         setStartDate(`${curY}-01-01`);
         setEndDate(`${curY}-12-31`);
         break;
-      case 'CURRENT_MONTH':
-      case 'CURRENT_OCT_2026': {
+      case 'CURRENT_MONTH': {
         const mStr = String(curM + 1).padStart(2, '0');
         const lastDay = new Date(curY, curM + 1, 0).getDate();
         setStartDate(`${curY}-${mStr}-01`);
         setEndDate(`${curY}-${mStr}-${String(lastDay).padStart(2, '0')}`);
         break;
       }
-      case 'LAST_MONTH':
-      case 'LAST_SEP_2026': {
+      case 'LAST_MONTH': {
         const prev = new Date(curY, curM - 1, 1);
         const pY = prev.getFullYear();
         const pM = prev.getMonth();
@@ -135,58 +124,52 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
         setEndDate(`${pY}-${pMStr}-${String(lastDay).padStart(2, '0')}`);
         break;
       }
-      case 'Q4_2026':
+      case 'Q4':
         setStartDate(`${curY}-10-01`);
         setEndDate(`${curY}-12-31`);
         break;
-      case 'AUG_2026':
-        setStartDate(`${curY}-08-01`);
-        setEndDate(`${curY}-08-31`);
-        break;
-      case 'Q3_2026':
+      case 'Q3':
         setStartDate(`${curY}-07-01`);
         setEndDate(`${curY}-09-30`);
         break;
-      case 'Q2_2026':
+      case 'Q2':
         setStartDate(`${curY}-04-01`);
         setEndDate(`${curY}-06-30`);
         break;
-      case 'Q1_2026':
+      case 'Q1':
         setStartDate(`${curY}-01-01`);
         setEndDate(`${curY}-03-31`);
         break;
       case 'CUSTOM':
-        // Keep current custom start and end dates
         break;
     }
   };
 
-  // Helper pour exclure formellement les devis estimatifs du bilan et des états financiers
+  // Exclure formellement les devis estimatifs
   const isRealInvoice = (i: Invoice) =>
     (!i.documentKind || i.documentKind === 'invoice') && !i.number.startsWith('DEV-');
 
-  // Filter invoices for selected period (strictement les factures réelles, hors devis)
   const filteredInvoices = useMemo(() => {
     return (invoices || [])
       .filter(isRealInvoice)
       .filter((inv) => {
-        const d = inv.issueDate;
+        const d = (inv.issueDate || '').slice(0, 10);
         return d >= startDate && d <= endDate;
       });
   }, [invoices, startDate, endDate]);
 
-  // Recalculated dynamic metrics for the chosen period (uniquement factures validées, hors devis)
+  const validFilteredInvoices = useMemo(
+    () => filteredInvoices.filter((i) => i.status !== 'draft'),
+    [filteredInvoices]
+  );
+
   const periodInvoiced = useMemo(() => {
-    const val = filteredInvoices
-      .filter((i) => i.status !== 'draft')
-      .reduce((acc, i) => acc + i.total, 0);
-    return val > 0 ? val : (selectedPreset === 'ALL_2026' ? propTotalInvoiced || 0 : 0);
-  }, [filteredInvoices, propTotalInvoiced, selectedPreset]);
+    return validFilteredInvoices.reduce((acc, i) => acc + (i.total || 0), 0);
+  }, [validFilteredInvoices]);
 
   const periodPaid = useMemo(() => {
-    const val = filteredInvoices.reduce((acc, i) => acc + (i.amountPaid || 0), 0);
-    return val > 0 ? val : (selectedPreset === 'ALL_2026' ? propTotalPaid || 0 : 0);
-  }, [filteredInvoices, propTotalPaid, selectedPreset]);
+    return validFilteredInvoices.reduce((acc, i) => acc + (i.amountPaid || 0), 0);
+  }, [validFilteredInvoices]);
 
   const periodRemaining = Math.max(0, periodInvoiced - periodPaid);
 
@@ -195,7 +178,75 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
     return Math.round((periodPaid / periodInvoiced) * 100);
   }, [periodInvoiced, periodPaid]);
 
-  // Dynamic label for period
+  // Vrai délai moyen de règlement (en jours) sur la période
+  const avgPaymentDelayDays = useMemo<number | null>(() => {
+    const delays: number[] = [];
+    for (const inv of validFilteredInvoices) {
+      if ((inv.amountPaid || 0) <= 0) continue;
+      const matching = (payments || []).filter(
+        (p) => p.invoiceId === inv.id || p.invoiceNumber === inv.number
+      );
+      if (matching.length === 0) continue;
+      const latestPayDate = matching
+        .map((p) => (p.date || '').trim().slice(0, 10))
+        .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+        .sort()
+        .pop();
+      const issueStr = (inv.issueDate || '').trim().slice(0, 10);
+      if (!latestPayDate || !/^\d{4}-\d{2}-\d{2}$/.test(issueStr)) continue;
+      const issueMs = new Date(`${issueStr}T00:00:00`).getTime();
+      const payMs = new Date(`${latestPayDate}T00:00:00`).getTime();
+      if (!Number.isFinite(issueMs) || !Number.isFinite(payMs)) continue;
+      delays.push(Math.max(0, Math.round((payMs - issueMs) / (1000 * 60 * 60 * 24))));
+    }
+    if (delays.length === 0) return null;
+    return Math.round(delays.reduce((s, d) => s + d, 0) / delays.length);
+  }, [validFilteredInvoices, payments]);
+
+  // Vraie balance âgée calculée strictement depuis dueDate (0-30j, 31-60j, 61-90j, >90j)
+  const agingBuckets = useMemo(() => {
+    let b0_30 = 0;
+    let b31_60 = 0;
+    let b61_90 = 0;
+    let b90_plus = 0;
+    let c0_30 = 0;
+    let c31_60 = 0;
+    let c61_90 = 0;
+    let c90_plus = 0;
+
+    for (const inv of validFilteredInvoices) {
+      const remaining = Math.max(0, (inv.total || 0) - (inv.amountPaid || 0));
+      if (remaining <= 0) continue;
+      const diff = inv.dueDate ? getDueDateDiffDays(inv.dueDate) : 0;
+      const overdueDays = diff < 0 ? Math.abs(diff) : 0;
+
+      if (overdueDays <= 30) {
+        b0_30 += remaining;
+        c0_30 += 1;
+      } else if (overdueDays <= 60) {
+        b31_60 += remaining;
+        c31_60 += 1;
+      } else if (overdueDays <= 90) {
+        b61_90 += remaining;
+        c61_90 += 1;
+      } else {
+        b90_plus += remaining;
+        c90_plus += 1;
+      }
+    }
+
+    return {
+      b0_30,
+      b31_60,
+      b61_90,
+      b90_plus,
+      c0_30,
+      c31_60,
+      c61_90,
+      c90_plus,
+    };
+  }, [validFilteredInvoices]);
+
   const periodLabel = useMemo(() => {
     const monthsFull = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
     const now = new Date();
@@ -204,23 +255,19 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
     const prev = new Date(curY, curM - 1, 1);
 
     switch (selectedPreset) {
-      case 'ALL_2026':
+      case 'ALL_YEAR':
         return `Exercice Annuel ${curY} Complet`;
       case 'CURRENT_MONTH':
-      case 'CURRENT_OCT_2026':
         return `Mois de ${monthsFull[curM]} ${curY} (En cours)`;
       case 'LAST_MONTH':
-      case 'LAST_SEP_2026':
         return `Mois de ${monthsFull[prev.getMonth()]} ${prev.getFullYear()}`;
-      case 'AUG_2026':
-        return 'Mois d’Août 2026';
-      case 'Q4_2026':
+      case 'Q4':
         return `4e Trimestre ${curY} (Oct-Déc)`;
-      case 'Q3_2026':
+      case 'Q3':
         return `3e Trimestre ${curY} (Juil-Sept)`;
-      case 'Q2_2026':
+      case 'Q2':
         return `2e Trimestre ${curY} (Avr-Juin)`;
-      case 'Q1_2026':
+      case 'Q1':
         return `1er Trimestre ${curY} (Jan-Mar)`;
       case 'CUSTOM':
       default:
@@ -235,25 +282,29 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
     setTimeout(() => setSuccessToast(null), 3500);
   };
 
-  // Helper to draw high-resolution canvas with dynamic data
+  const delayLabel =
+    avgPaymentDelayDays === null
+      ? 'Délai moyen de règlement : —'
+      : `Délai moyen de règlement : ${avgPaymentDelayDays} jour${avgPaymentDelayDays > 1 ? 's' : ''}`;
+
+  const extraInvoicesCount = Math.max(0, filteredInvoices.length - 10);
+
+  // High-resolution Canvas renderer with real data & real aging balance
   const drawReportCanvas = (): HTMLCanvasElement | null => {
     const canvas = document.createElement('canvas');
     canvas.width = 1200;
-    canvas.height = 1650;
+    canvas.height = 1700;
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
 
-    // Background
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, 1200, 1650);
+    ctx.fillRect(0, 0, 1200, 1700);
 
     // Top Header Dark Bar
     ctx.fillStyle = '#0b1329';
     ctx.fillRect(0, 0, 1200, 135);
 
-    // Logo icon box
     ctx.fillStyle = '#2563eb';
-    ctx.beginPath();
     safeRoundRect(ctx, 60, 35, 65, 65, 14);
     ctx.fill();
 
@@ -261,13 +312,16 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
     ctx.font = 'bold 36px system-ui, sans-serif';
     ctx.fillText('Ω', 80, 80);
 
-    // Header Texts
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 26px system-ui, sans-serif';
     ctx.fillText(companyName, 145, 62);
     ctx.fillStyle = '#94a3b8';
     ctx.font = '14px system-ui, sans-serif';
-    ctx.fillText('BILAN FINANCIER & TABLEAU DE BORD KPI — UEMOA / FCFA', 145, 90);
+    ctx.fillText(
+      `BILAN FINANCIER & TABLEAU DE BORD KPI — ${countryProfile.name} (${countryProfile.currency})`,
+      145,
+      90
+    );
 
     // Org & Date row
     ctx.fillStyle = '#f8fafc';
@@ -282,85 +336,168 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
     ctx.font = '13px system-ui, sans-serif';
     ctx.fillText(`Émetteur : ${companyName}`, 60, 168);
     ctx.fillText(`Période : ${periodLabel}`, 420, 168);
-    ctx.fillText(`Édité le : ${new Date().toLocaleDateString('fr-FR')}`, 980, 168);
+    ctx.fillText(`Édité le : ${new Date().toLocaleDateString('fr-FR')}`, 960, 168);
 
     // Metric Cards Drawer
     const drawCard = (x: number, y: number, w: number, h: number, title: string, value: string, sub: string, color: string) => {
       ctx.fillStyle = '#ffffff';
       ctx.strokeStyle = '#e2e8f0';
       ctx.lineWidth = 1.5;
-      ctx.beginPath();
       safeRoundRect(ctx, x, y, w, h, 18);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = '#64748b';
       ctx.font = 'bold 12px system-ui, sans-serif';
-      ctx.fillText(title.toUpperCase(), x + 24, y + 36);
+      ctx.fillText(title.toUpperCase(), x + 22, y + 36);
 
       ctx.fillStyle = color;
-      ctx.font = 'bold 28px system-ui, sans-serif';
-      ctx.fillText(value, x + 24, y + 78);
+      ctx.font = 'bold 26px system-ui, sans-serif';
+      ctx.fillText(value, x + 22, y + 78);
 
       ctx.fillStyle = '#64748b';
-      ctx.font = '13px system-ui, sans-serif';
-      ctx.fillText(sub, x + 24, y + 110);
+      ctx.font = '12.5px system-ui, sans-serif';
+      ctx.fillText(sub, x + 22, y + 110);
     };
 
-    drawCard(60, 220, 340, 135, 'Chiffre d’Affaires Émis', formatFCFA(periodInvoiced), `${filteredInvoices.length} document(s) émis`, '#0f172a');
-    drawCard(430, 220, 340, 135, 'Total Encaissé Réel', formatFCFA(periodPaid), `Taux de recouvrement : ${periodRecoveryRate}%`, '#059669');
-    drawCard(800, 220, 340, 135, 'Créances Restantes', formatFCFA(periodRemaining), 'Délai moyen de règlement : 18 jours', '#e11d48');
+    drawCard(
+      60,
+      215,
+      340,
+      135,
+      'Chiffre d’Affaires Émis',
+      formatFCFA(periodInvoiced, countryProfile.currency),
+      `${validFilteredInvoices.length} facture(s) validée(s)`,
+      '#0f172a'
+    );
+    drawCard(
+      430,
+      215,
+      340,
+      135,
+      'Total Encaissé Réel',
+      formatFCFA(periodPaid, countryProfile.currency),
+      `Taux de recouvrement : ${periodRecoveryRate}%`,
+      '#059669'
+    );
+    drawCard(
+      800,
+      215,
+      340,
+      135,
+      'Créances Restantes',
+      formatFCFA(periodRemaining, countryProfile.currency),
+      delayLabel,
+      '#e11d48'
+    );
 
-    // Section 1: Balance Âgée
+    // Section 1: Vraie Balance Âgée depuis dueDate (4 tranches)
     ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 20px system-ui, sans-serif';
-    ctx.fillText('Balance Âgée des Créances sur la Période', 60, 400);
+    ctx.font = 'bold 19px system-ui, sans-serif';
+    ctx.fillText('Balance Âgée des Créances (calculée depuis la date d’échéance)', 60, 395);
 
-    const drawAgingBox = (x: number, y: number, w: number, h: number, cat: string, amt: string, desc: string, bg: string, border: string, textCol: string) => {
+    const drawAgingBox = (
+      x: number,
+      y: number,
+      w: number,
+      h: number,
+      cat: string,
+      amt: string,
+      desc: string,
+      bg: string,
+      border: string,
+      textCol: string
+    ) => {
       ctx.fillStyle = bg;
       ctx.strokeStyle = border;
       ctx.lineWidth = 1.5;
-      ctx.beginPath();
       safeRoundRect(ctx, x, y, w, h, 14);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = textCol;
-      ctx.font = 'bold 13px system-ui, sans-serif';
-      ctx.fillText(cat, x + 20, y + 34);
+      ctx.font = 'bold 12px system-ui, sans-serif';
+      ctx.fillText(cat, x + 16, y + 32);
 
       ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 22px system-ui, sans-serif';
-      ctx.fillText(amt, x + 20, y + 70);
+      ctx.font = 'bold 20px system-ui, sans-serif';
+      ctx.fillText(amt, x + 16, y + 68);
 
       ctx.fillStyle = '#64748b';
-      ctx.font = '12px system-ui, sans-serif';
-      ctx.fillText(desc, x + 20, y + 95);
+      ctx.font = '11.5px system-ui, sans-serif';
+      ctx.fillText(desc, x + 16, y + 94);
     };
 
-    const saines = Math.round(periodRemaining * 0.55);
-    const surveiller = Math.round(periodRemaining * 0.32);
-    const contentieux = Math.max(0, periodRemaining - saines - surveiller);
-
-    drawAgingBox(60, 420, 340, 115, '0 à 30 jours (Créances Saines)', formatFCFA(saines), 'Échéance normale en cours', '#f0fdf4', '#bbf7d0', '#166534');
-    drawAgingBox(430, 420, 340, 115, '31 à 60 jours (À Surveiller)', formatFCFA(surveiller), 'Relance amiable recommandée', '#fffbeb', '#fde68a', '#92400e');
-    drawAgingBox(800, 420, 340, 115, '+ de 60 jours (Contentieux)', formatFCFA(contentieux), 'Mise en demeure / recouvrement', '#fff1f2', '#fecdd3', '#9f1239');
+    const boxW = 255;
+    const gap = 20;
+    drawAgingBox(
+      60,
+      415,
+      boxW,
+      115,
+      '0 à 30 jours (Saines)',
+      formatFCFA(agingBuckets.b0_30, countryProfile.currency),
+      `${agingBuckets.c0_30} facture(s) • ≤ 30j`,
+      '#f0fdf4',
+      '#bbf7d0',
+      '#166534'
+    );
+    drawAgingBox(
+      60 + (boxW + gap),
+      415,
+      boxW,
+      115,
+      '31 à 60 jours',
+      formatFCFA(agingBuckets.b31_60, countryProfile.currency),
+      `${agingBuckets.c31_60} facture(s) • Relance amiable`,
+      '#fffbeb',
+      '#fde68a',
+      '#92400e'
+    );
+    drawAgingBox(
+      60 + (boxW + gap) * 2,
+      415,
+      boxW,
+      115,
+      '61 à 90 jours',
+      formatFCFA(agingBuckets.b61_90, countryProfile.currency),
+      `${agingBuckets.c61_90} facture(s) • Pré-contentieux`,
+      '#fff7ed',
+      '#fed7aa',
+      '#9a3412'
+    );
+    drawAgingBox(
+      60 + (boxW + gap) * 3,
+      415,
+      boxW,
+      115,
+      '+ de 90 jours',
+      formatFCFA(agingBuckets.b90_plus, countryProfile.currency),
+      `${agingBuckets.c90_plus} facture(s) • Contentieux`,
+      '#fff1f2',
+      '#fecdd3',
+      '#9f1239'
+    );
 
     // Section 2: Tableau des Factures & Opérations concernées
     ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 20px system-ui, sans-serif';
-    ctx.fillText('Détail des Factures & Règlements de la Période', 60, 580);
+    ctx.font = 'bold 19px system-ui, sans-serif';
+    ctx.fillText(
+      `Détail des Factures & Règlements de la Période (${filteredInvoices.length})`,
+      60,
+      578
+    );
 
-    let rowY = 605;
+    let rowY = 602;
     ctx.fillStyle = '#f1f5f9';
     ctx.fillRect(60, rowY, 1080, 40);
     ctx.fillStyle = '#475569';
     ctx.font = 'bold 12px system-ui, sans-serif';
     ctx.fillText('N° FACTURE', 80, rowY + 25);
-    ctx.fillText('CLIENT', 270, rowY + 25);
-    ctx.fillText('DATE', 520, rowY + 25);
-    ctx.fillText('TOTAL TTC', 690, rowY + 25);
-    ctx.fillText('ENCAISSÉ', 870, rowY + 25);
+    ctx.fillText('CLIENT', 260, rowY + 25);
+    ctx.fillText('ÉCHÉANCE', 515, rowY + 25);
+    ctx.fillText('TOTAL TTC', 680, rowY + 25);
+    ctx.fillText('ENCAISSÉ', 860, rowY + 25);
     ctx.fillText('STATUT', 1030, rowY + 25);
 
     rowY += 40;
@@ -383,30 +520,49 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
 
         ctx.font = '13px system-ui, sans-serif';
         const clientName = inv.client?.name || 'Client';
-        ctx.fillText(clientName.length > 25 ? clientName.substring(0, 24) + '...' : clientName, 270, rowY + 25);
+        ctx.fillText(clientName.length > 25 ? clientName.substring(0, 24) + '...' : clientName, 260, rowY + 25);
 
         ctx.fillStyle = '#64748b';
-        ctx.fillText(formatDateFR(inv.issueDate), 520, rowY + 25);
+        ctx.fillText(formatDateFR(inv.dueDate || inv.issueDate), 515, rowY + 25);
 
         ctx.fillStyle = '#0f172a';
         ctx.font = 'bold 13px system-ui, sans-serif';
-        ctx.fillText(formatFCFA(inv.total), 690, rowY + 25);
+        ctx.fillText(formatFCFA(inv.total, inv.currency), 680, rowY + 25);
 
         ctx.fillStyle = '#059669';
-        ctx.fillText(formatFCFA(inv.amountPaid), 870, rowY + 25);
+        ctx.fillText(formatFCFA(inv.amountPaid, inv.currency), 860, rowY + 25);
 
         const statusLabel =
-          inv.status === 'paid' ? 'Payée' : inv.status === 'sent' ? 'Envoyée' : inv.status === 'overdue' ? 'En retard' : 'Brouillon';
+          inv.status === 'paid'
+            ? 'Payée'
+            : inv.status === 'sent'
+            ? 'Envoyée'
+            : inv.status === 'overdue'
+            ? 'En retard'
+            : 'Brouillon';
         ctx.fillStyle = inv.status === 'paid' ? '#059669' : inv.status === 'overdue' ? '#e11d48' : '#d97706';
         ctx.font = 'bold 12px system-ui, sans-serif';
         ctx.fillText(statusLabel, 1030, rowY + 25);
 
         rowY += 40;
       });
+
+      if (extraInvoicesCount > 0) {
+        ctx.fillStyle = '#eff6ff';
+        ctx.fillRect(60, rowY, 1080, 38);
+        ctx.fillStyle = '#1d4ed8';
+        ctx.font = 'bold 12.5px system-ui, sans-serif';
+        ctx.fillText(
+          `+ ${extraInvoicesCount} autre${extraInvoicesCount > 1 ? 's' : ''} facture${extraInvoicesCount > 1 ? 's' : ''} sur la période (utilisez l'export CSV/Excel pour l'intégralité du journal).`,
+          80,
+          rowY + 24
+        );
+        rowY += 42;
+      }
     }
 
     // Bottom Certification and Signature
-    rowY += 40;
+    rowY = Math.max(rowY + 40, 1480);
     ctx.strokeStyle = '#e2e8f0';
     ctx.beginPath();
     ctx.moveTo(60, rowY);
@@ -416,8 +572,12 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
     rowY += 35;
     ctx.fillStyle = '#475569';
     ctx.font = 'italic 12px system-ui, sans-serif';
-    ctx.fillText('Document financier officiel conforme aux règles du SYSCOHADA révisé et de la législation fiscale UEMOA.', 60, rowY);
-    ctx.fillText('L’ensemble des montants a été certifié conforme par le système comptable central OMEGA FACTURE.', 60, rowY + 20);
+    const legalLine =
+      countryProfile.region === 'europe'
+        ? `Document financier officiel conforme aux normes comptables applicables (${countryProfile.name}).`
+        : 'Document financier officiel conforme aux règles du SYSCOHADA révisé et de la législation fiscale UEMOA.';
+    ctx.fillText(legalLine, 60, rowY);
+    ctx.fillText('L’ensemble des montants a été calculé depuis vos pièces réelles OMEGA FACTURE.', 60, rowY + 20);
 
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 14px system-ui, sans-serif';
@@ -432,17 +592,23 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
     return canvas;
   };
 
-  // 1. Direct Printer Option
+  // 1. Direct Printer Option (Android OmegaNative first, then window.print)
   const handlePrintDirect = () => {
+    const omegaNative = typeof window !== 'undefined' ? (window as any).OmegaNative : undefined;
+    if (omegaNative && typeof omegaNative.printCurrentPage === 'function') {
+      omegaNative.printCurrentPage(`OMEGA FACTURE - Bilan ${periodLabel}`);
+      return;
+    }
     window.print();
   };
 
-  // 2. High-Quality Standard PDF Download with jsPDF
-  const handleExportPDF = () => {
+  // 2. High-Quality Standard PDF Download with dynamic jsPDF + OmegaNative
+  const handleExportPDF = async () => {
     try {
       const canvas = drawReportCanvas();
       if (!canvas) return;
 
+      const { default: jsPDF } = await import('jspdf');
       const imgData = canvas.toDataURL('image/jpeg', 0.95);
       const pdf = new jsPDF({
         orientation: 'portrait',
@@ -451,30 +617,49 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
         compress: true,
       });
 
-      // A4 dimensions: 210mm x 297mm
       pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
       const safePeriod = selectedPreset.toLowerCase().replace(/_/g, '-');
-      pdf.save(`bilan_financier_omega_${safePeriod}_${Date.now()}.pdf`);
+      const fileName = `bilan_financier_omega_${safePeriod}_${Date.now()}.pdf`;
 
-      showToast('Document officiel PDF téléchargé avec succès (100% lisible) !');
+      const omegaNative = typeof window !== 'undefined' ? (window as any).OmegaNative : undefined;
+      if (omegaNative && typeof omegaNative.saveBase64File === 'function') {
+        const dataUri = pdf.output('datauristring');
+        const base64 = dataUri.includes(',') ? dataUri.split(',')[1] : dataUri;
+        omegaNative.saveBase64File(base64, fileName, 'application/pdf');
+      } else {
+        pdf.save(fileName);
+      }
+
+      showToast('Document officiel PDF téléchargé avec succès !');
     } catch (e) {
       console.error('[Export PDF] Erreur avec jsPDF :', e);
-      window.print();
+      handlePrintDirect();
     }
   };
 
-  // 3. Crisp PNG Visual Export via clean Blob download
+  // 3. Crisp PNG Visual Export (OmegaNative first, then Blob download)
   const handleExportPNG = () => {
     try {
       const canvas = drawReportCanvas();
       if (!canvas) return;
 
+      const safePeriod = selectedPreset.toLowerCase().replace(/_/g, '-');
+      const fileName = `bilan_financier_visuel_omega_${safePeriod}_${Date.now()}.png`;
+
+      const omegaNative = typeof window !== 'undefined' ? (window as any).OmegaNative : undefined;
+      if (omegaNative && typeof omegaNative.saveBase64File === 'function') {
+        const dataUrl = canvas.toDataURL('image/png');
+        const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+        omegaNative.saveBase64File(base64, fileName, 'image/png');
+        showToast('Image PNG haute résolution enregistrée avec succès !');
+        return;
+      }
+
       canvas.toBlob((blob) => {
         if (!blob) return;
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
-        const safePeriod = selectedPreset.toLowerCase().replace(/_/g, '-');
-        link.download = `bilan_financier_visuel_omega_${safePeriod}_${Date.now()}.png`;
+        link.download = fileName;
         link.href = url;
         document.body.appendChild(link);
         link.click();
@@ -488,7 +673,7 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
     }
   };
 
-  // 4. Clean UTF-8 CSV / Excel Export with BOM
+  // 4. Clean UTF-8 CSV / Excel Export with BOM & formula sanitization
   const handleExportCSV = () => {
     const csvRows: (string | number)[][] = [
       [
@@ -498,11 +683,12 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
         'Date_Emission',
         'Date_Echeance',
         'Statut',
-        'Sous_Total_HT_FCFA',
-        'TVA_FCFA',
-        'Total_TTC_FCFA',
-        'Montant_Paye_FCFA',
-        'Solde_Restant_FCFA',
+        'Devise',
+        'Sous_Total_HT',
+        'TVA',
+        'Total_TTC',
+        'Montant_Paye',
+        'Solde_Restant',
       ],
       ...filteredInvoices.map((inv) => {
         const statusLabel =
@@ -520,25 +706,27 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
           inv.issueDate,
           inv.dueDate,
           statusLabel,
+          inv.currency || 'FCFA',
           inv.subtotal,
           inv.vatAmount,
           inv.total,
           inv.amountPaid,
-          inv.total - inv.amountPaid,
+          Math.max(0, inv.total - (inv.amountPaid || 0)),
         ];
       }),
     ];
 
     const safePeriod = selectedPreset.toLowerCase().replace(/_/g, '-');
     downloadCSV(`bilan_financier_omega_${safePeriod}_${Date.now()}.csv`, csvRows);
-    showToast('Fichier Excel / CSV téléchargé avec succès (100% lisible) !');
+    showToast('Fichier Excel / CSV téléchargé avec succès !');
   };
 
   return (
     <>
       {/* Print Specific CSS */}
-      <style dangerouslySetInnerHTML={{
-        __html: `
+      <style
+        dangerouslySetInnerHTML={{
+          __html: `
           @media print {
             body * {
               visibility: hidden !important;
@@ -566,15 +754,14 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
             }
           }
         `,
-      }} />
+        }}
+      />
 
       <div className="fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-4 md:p-6 bg-slate-950/70 backdrop-blur-sm overflow-y-auto animate-in fade-in duration-200 no-print">
         <div className="relative w-full max-w-5xl bg-slate-100 dark:bg-[#0c1017] rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden my-auto max-h-[92vh] sm:max-h-[90vh] flex flex-col">
           {/* Top Action & Navigation Bar */}
           <div className="px-4 sm:px-6 py-3.5 bg-white dark:bg-[#111622] border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
-            {/* Top-Left: Menu Déroulant & Navigation Rapide */}
             <div className="flex items-center gap-3">
-              {/* Menu Déroulant Principal */}
               <div className="relative">
                 <button
                   type="button"
@@ -591,19 +778,14 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                   />
                 </button>
 
-                {/* Floating Dropdown Panel */}
                 {navMenuOpen && (
                   <>
-                    <div
-                      className="fixed inset-0 z-40"
-                      onClick={() => setNavMenuOpen(false)}
-                    />
+                    <div className="fixed inset-0 z-40" onClick={() => setNavMenuOpen(false)} />
                     <div className="absolute left-0 top-full mt-2 w-64 bg-white dark:bg-[#111622] rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 p-2 z-50 animate-in fade-in zoom-in-95 duration-150 text-xs">
                       <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-800 mb-1 flex items-center justify-between">
                         <span>Navigation OMEGA</span>
                         <span className="text-[9px] px-1.5 py-0.2 rounded bg-brand-50 text-brand-700 font-semibold">Accès Direct</span>
                       </div>
-
                       <div className="space-y-0.5">
                         {[
                           { label: 'Tableau de bord', href: '/dashboard', icon: LayoutDashboard },
@@ -632,7 +814,6 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                           );
                         })}
                       </div>
-
                       <div className="pt-1.5 mt-1 border-t border-slate-100 dark:border-slate-800">
                         <button
                           type="button"
@@ -652,13 +833,10 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                 )}
               </div>
 
-              {/* Bouton Menu Mobile (Ouvre le Sidebar latéral complet) */}
               {onOpenSidebar && (
                 <button
                   type="button"
-                  onClick={() => {
-                    onOpenSidebar();
-                  }}
+                  onClick={() => onOpenSidebar()}
                   className="lg:hidden flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-xs font-semibold cursor-pointer"
                   title="Afficher la barre latérale"
                 >
@@ -667,7 +845,6 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                 </button>
               )}
 
-              {/* Bouton Retour aux Rapports */}
               <button
                 type="button"
                 onClick={onClose}
@@ -683,14 +860,12 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                   <FileText className="w-3.5 h-3.5" />
                 </div>
                 <h2 className="font-extrabold text-slate-900 dark:text-white text-sm">
-                  Export Bilan & KPI
+                  Export Bilan &amp; KPI
                 </h2>
               </div>
             </div>
 
-            {/* Top-Right: Boutons d'Exportation */}
             <div className="flex flex-wrap items-center gap-2">
-              {/* Option 1: Imprimante */}
               <button
                 type="button"
                 onClick={handlePrintDirect}
@@ -701,7 +876,6 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                 <span>Imprimer</span>
               </button>
 
-              {/* Option 2: Format PDF */}
               <button
                 type="button"
                 onClick={handleExportPDF}
@@ -712,7 +886,6 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                 <span>Format PDF (.pdf)</span>
               </button>
 
-              {/* Option 3: Format Visuel (Image PNG) */}
               <button
                 type="button"
                 onClick={handleExportPNG}
@@ -723,7 +896,6 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                 <span>Format Image (.png)</span>
               </button>
 
-              {/* Option 4: Format Tableur (Excel / CSV) */}
               <button
                 type="button"
                 onClick={handleExportCSV}
@@ -754,14 +926,13 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                 <span>Période à exporter :</span>
               </span>
 
-              {/* Presets buttons */}
               <div className="flex items-center gap-1.5 flex-wrap">
                 {[
-                  { id: 'ALL_2026', label: 'Année 2026' },
+                  { id: 'ALL_YEAR', label: `Année ${currentYear}` },
                   { id: 'CURRENT_MONTH', label: 'Mois en cours' },
                   { id: 'LAST_MONTH', label: 'Mois dernier' },
-                  { id: 'Q4_2026', label: '4e Trimestre' },
-                  { id: 'Q3_2026', label: '3e Trimestre' },
+                  { id: 'Q4', label: '4e Trimestre' },
+                  { id: 'Q3', label: '3e Trimestre' },
                   { id: 'CUSTOM', label: '📅 Dates Libres' },
                 ].map((p) => (
                   <button
@@ -780,7 +951,6 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
               </div>
             </div>
 
-            {/* Custom Dates Inputs */}
             <div className="flex items-center gap-2">
               <div className="flex items-center gap-1.5 bg-white dark:bg-[#1a2234] border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1">
                 <span className="text-[10px] uppercase font-bold text-slate-400">Du</span>
@@ -816,16 +986,14 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
 
           {/* Scrollable Visual Canvas Container */}
           <div className="flex-1 overflow-y-auto p-2 sm:p-4 md:p-6 flex justify-center items-start bg-slate-200/60 dark:bg-[#070a0f] min-h-0">
-            {/* A4 Sheet Preview Card */}
             <div
               ref={printRef}
               id="printable-report-card"
               className="w-full max-w-4xl h-fit min-h-full bg-white text-slate-900 rounded-2xl shadow-paper border border-slate-200/90 p-4 sm:p-6 md:p-8 space-y-4 sm:space-y-5 select-text my-0 sm:my-2"
             >
-              {/* Sheet Header — Logo & Nom de l'entreprise en haut à gauche */}
+              {/* Sheet Header */}
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4 border-b border-slate-200 pb-4 sm:pb-5">
                 <div className="space-y-2">
-                  {/* Logo et Nom de l'entreprise */}
                   <div className="flex items-center gap-2.5">
                     <img
                       src="/icons/logo-shield.png"
@@ -837,27 +1005,25 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                         {companyName}
                       </span>
                       <span className="text-[11px] text-slate-500 block">
-                        {companyTaxId ? `${companyTaxId} • ` : ''}{companyAddress}
+                        {[companyTaxId, companyAddress].filter(Boolean).join(' • ')}
                       </span>
                     </div>
                   </div>
 
-                  {/* Titre & Période */}
                   <div className="pt-1">
                     <h1 className="text-lg sm:text-xl md:text-2xl font-black text-slate-900 tracking-tight">
-                      BILAN FINANCIER & TABLEAU DE BORD KPI
+                      BILAN FINANCIER &amp; TABLEAU DE BORD KPI
                     </h1>
                     <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5">
-                      Période : <strong className="text-slate-800">{periodLabel}</strong> • Monnaie de compte : <strong>Franc CFA (XOF)</strong>
+                      Période : <strong className="text-slate-800">{periodLabel}</strong> • Devise : <strong>{countryProfile.currency}</strong>
                     </p>
                   </div>
                 </div>
 
-                {/* Badge Certifié à droite */}
                 <div className="text-left sm:text-right shrink-0">
                   <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 text-[10px] sm:text-[11px] font-bold border border-emerald-200/70">
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>Rapport d'Activité & KPI Certifié</span>
+                    <span>Rapport d&apos;Activité &amp; KPI Certifié</span>
                   </div>
                   <span className="text-[11px] text-slate-400 block mt-1 hidden sm:block">
                     Édité le {new Date().toLocaleDateString('fr-FR')}
@@ -865,17 +1031,17 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                 </div>
               </div>
 
-              {/* 3 Indicateurs Financiers Principaux — Typographie et Spacing réduits et harmonisés */}
+              {/* 3 Indicateurs Financiers Principaux */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-3.5">
                 <div className="p-3.5 sm:p-4 rounded-xl sm:rounded-2xl bg-slate-50 border border-slate-200/80">
                   <span className="text-[10px] sm:text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
                     Chiffre d’Affaires Émis
                   </span>
                   <div className="text-lg sm:text-xl font-black text-slate-900 mt-1">
-                    {formatFCFA(periodInvoiced)}
+                    {formatFCFA(periodInvoiced, countryProfile.currency)}
                   </div>
                   <span className="text-[11px] text-emerald-700 font-semibold block mt-0.5">
-                    {filteredInvoices.length} facture(s) sur la période
+                    {validFilteredInvoices.length} facture(s) validée(s)
                   </span>
                 </div>
 
@@ -884,7 +1050,7 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                     Total Encaissé Réel
                   </span>
                   <div className="text-lg sm:text-xl font-black text-emerald-700 mt-1">
-                    {formatFCFA(periodPaid)}
+                    {formatFCFA(periodPaid, countryProfile.currency)}
                   </div>
                   <span className="text-[11px] text-emerald-800 font-semibold block mt-0.5">
                     Taux de recouvrement : {periodRecoveryRate}%
@@ -896,66 +1062,78 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                     Créances Restantes
                   </span>
                   <div className="text-lg sm:text-xl font-black text-rose-700 mt-1">
-                    {formatFCFA(periodRemaining)}
+                    {formatFCFA(periodRemaining, countryProfile.currency)}
                   </div>
                   <span className="text-[11px] text-slate-600 font-semibold block mt-0.5">
-                    Solde à recouvrer
+                    {delayLabel}
                   </span>
                 </div>
               </div>
 
-              {/* Balance Âgée — Spacing compact et responsive */}
+              {/* Vraie Balance Âgée (calculée depuis dueDate, 4 tranches) */}
               <div className="space-y-2.5 pt-1">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                   <h3 className="text-xs sm:text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
                     <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                    <span>Balance Âgée des Créances sur la Période</span>
+                    <span>Balance Âgée des Créances (depuis l&apos;échéance)</span>
                   </h3>
                   <span className="text-[11px] sm:text-xs text-slate-500">
-                    Total créances : <strong className="text-slate-800">{formatFCFA(periodRemaining)}</strong>
+                    Total créances : <strong className="text-slate-800">{formatFCFA(periodRemaining, countryProfile.currency)}</strong>
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
-                  <div className="p-3 sm:p-3.5 rounded-xl bg-emerald-50/40 border border-emerald-200 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  <div className="p-3 rounded-xl bg-emerald-50/40 border border-emerald-200 text-xs">
                     <span className="font-bold text-[10px] sm:text-[11px] text-emerald-900 block">
-                      0 à 30 jours (Créances Saines)
+                      0 à 30 jours
                     </span>
-                    <span className="text-base sm:text-lg font-black text-slate-900 block mt-0.5">
-                      {formatFCFA(Math.round(periodRemaining * 0.55))}
+                    <span className="text-base font-black text-slate-900 block mt-0.5">
+                      {formatFCFA(agingBuckets.b0_30, countryProfile.currency)}
                     </span>
                     <span className="text-[10px] text-emerald-700 font-medium block mt-0.5">
-                      Échéances courantes
+                      {agingBuckets.c0_30} facture(s) • saines
                     </span>
                   </div>
 
-                  <div className="p-3 sm:p-3.5 rounded-xl bg-amber-50/40 border border-amber-200 text-xs">
+                  <div className="p-3 rounded-xl bg-amber-50/40 border border-amber-200 text-xs">
                     <span className="font-bold text-[10px] sm:text-[11px] text-amber-900 block">
-                      31 à 60 jours (À Surveiller)
+                      31 à 60 jours
                     </span>
-                    <span className="text-base sm:text-lg font-black text-slate-900 block mt-0.5">
-                      {formatFCFA(Math.round(periodRemaining * 0.32))}
+                    <span className="text-base font-black text-slate-900 block mt-0.5">
+                      {formatFCFA(agingBuckets.b31_60, countryProfile.currency)}
                     </span>
                     <span className="text-[10px] text-amber-700 font-medium block mt-0.5">
-                      Relance amiable requise
+                      {agingBuckets.c31_60} facture(s) • relance amiable
                     </span>
                   </div>
 
-                  <div className="p-3 sm:p-3.5 rounded-xl bg-rose-50/40 border border-rose-200 text-xs">
-                    <span className="font-bold text-[10px] sm:text-[11px] text-rose-900 block">
-                      + de 60 jours (Contentieux)
+                  <div className="p-3 rounded-xl bg-orange-50/40 border border-orange-200 text-xs">
+                    <span className="font-bold text-[10px] sm:text-[11px] text-orange-900 block">
+                      61 à 90 jours
                     </span>
-                    <span className="text-base sm:text-lg font-black text-rose-600 block mt-0.5">
-                      {formatFCFA(Math.max(0, periodRemaining - Math.round(periodRemaining * 0.87)))}
+                    <span className="text-base font-black text-slate-900 block mt-0.5">
+                      {formatFCFA(agingBuckets.b61_90, countryProfile.currency)}
+                    </span>
+                    <span className="text-[10px] text-orange-700 font-medium block mt-0.5">
+                      {agingBuckets.c61_90} facture(s) • pré-contentieux
+                    </span>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-rose-50/40 border border-rose-200 text-xs">
+                    <span className="font-bold text-[10px] sm:text-[11px] text-rose-900 block">
+                      + de 90 jours
+                    </span>
+                    <span className="text-base font-black text-rose-600 block mt-0.5">
+                      {formatFCFA(agingBuckets.b90_plus, countryProfile.currency)}
                     </span>
                     <span className="text-[10px] text-rose-700 font-medium block mt-0.5">
-                      Mise en demeure en cours
+                      {agingBuckets.c90_plus} facture(s) • contentieux
                     </span>
                   </div>
                 </div>
               </div>
 
-              {/* Invoices detail Table for the selected period */}
+              {/* Invoices detail Table */}
               <div className="space-y-2.5 pt-1">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs sm:text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
@@ -963,7 +1141,9 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                     <span>Détail des Factures de la Période ({filteredInvoices.length})</span>
                   </h3>
                   <span className="text-[11px] sm:text-xs text-slate-500">
-                    {filteredInvoices.length > 8 ? `8 premières sur ${filteredInvoices.length}` : 'Toutes les factures'}
+                    {extraInvoicesCount > 0
+                      ? `10 premières affichées (+ ${extraInvoicesCount} autres factures)`
+                      : 'Toutes les factures'}
                   </span>
                 </div>
 
@@ -973,7 +1153,7 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                       <tr className="border-b border-slate-200 text-slate-400 font-bold uppercase text-[10px]">
                         <th className="py-2">N° Facture</th>
                         <th className="py-2">Client</th>
-                        <th className="py-2">Date Émission</th>
+                        <th className="py-2">Échéance</th>
                         <th className="py-2 text-right">Montant TTC</th>
                         <th className="py-2 text-right">Encaissé</th>
                         <th className="py-2 text-right">Statut</th>
@@ -987,28 +1167,37 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                           </td>
                         </tr>
                       ) : (
-                        filteredInvoices.slice(0, 8).map((inv) => (
-                          <tr key={inv.id}>
-                            <td className="py-2 font-bold text-slate-900">{inv.number}</td>
-                            <td className="py-2 font-medium text-slate-700">{inv.client?.name || 'Client'}</td>
-                            <td className="py-2 text-slate-500">{formatDateFR(inv.issueDate)}</td>
-                            <td className="py-2 text-right font-bold text-slate-900">{formatFCFA(inv.total)}</td>
-                            <td className="py-2 text-right font-bold text-emerald-600">{formatFCFA(inv.amountPaid)}</td>
-                            <td className="py-2 text-right font-semibold">
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] ${
-                                  inv.status === 'paid'
-                                    ? 'bg-emerald-50 text-emerald-700'
-                                    : inv.status === 'overdue'
-                                    ? 'bg-rose-50 text-rose-700'
-                                    : 'bg-amber-50 text-amber-700'
-                                }`}
-                              >
-                                {inv.status === 'paid' ? 'Payée' : inv.status === 'overdue' ? 'En retard' : inv.status === 'sent' ? 'Envoyée' : 'Brouillon'}
-                              </span>
-                            </td>
-                          </tr>
-                        ))
+                        <>
+                          {filteredInvoices.slice(0, 10).map((inv) => (
+                            <tr key={inv.id}>
+                              <td className="py-2 font-bold text-slate-900">{inv.number}</td>
+                              <td className="py-2 font-medium text-slate-700">{inv.client?.name || 'Client'}</td>
+                              <td className="py-2 text-slate-500">{formatDateFR(inv.dueDate || inv.issueDate)}</td>
+                              <td className="py-2 text-right font-bold text-slate-900">{formatFCFA(inv.total, inv.currency)}</td>
+                              <td className="py-2 text-right font-bold text-emerald-600">{formatFCFA(inv.amountPaid, inv.currency)}</td>
+                              <td className="py-2 text-right font-semibold">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] ${
+                                    inv.status === 'paid'
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : inv.status === 'overdue'
+                                      ? 'bg-rose-50 text-rose-700'
+                                      : 'bg-amber-50 text-amber-700'
+                                  }`}
+                                >
+                                  {inv.status === 'paid' ? 'Payée' : inv.status === 'overdue' ? 'En retard' : inv.status === 'sent' ? 'Envoyée' : 'Brouillon'}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                          {extraInvoicesCount > 0 && (
+                            <tr className="bg-brand-50/50">
+                              <td colSpan={6} className="py-2.5 px-3 text-center text-brand-700 font-bold text-[11px]">
+                                + {extraInvoicesCount} autre{extraInvoicesCount > 1 ? 's' : ''} facture{extraInvoicesCount > 1 ? 's' : ''} non affichée{extraInvoicesCount > 1 ? 's' : ''} dans cet aperçu (utilisez l&apos;export CSV/Excel pour obtenir le journal complet).
+                              </td>
+                            </tr>
+                          )}
+                        </>
                       )}
                     </tbody>
                   </table>
@@ -1019,14 +1208,16 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
               <div className="pt-4 sm:pt-5 border-t border-slate-200 flex flex-col sm:flex-row sm:items-end justify-between gap-4 text-[10px] text-slate-500">
                 <div className="max-w-md space-y-1">
                   <strong className="block text-slate-800 text-xs">
-                    Certification & Authenticité OHADA / UEMOA
+                    {countryProfile.region === 'europe'
+                      ? `Certification & Conformité Comptable (${countryProfile.name})`
+                      : 'Certification & Authenticité OHADA / UEMOA'}
                   </strong>
                   <p>
-                    Le présent rapport récapitulatif a été généré via le SaaS de facturation OMEGA FACTURE. Il certifie l'exactitude des factures émises et des encaissements enregistrés pour la période indiquée.
+                    Le présent rapport récapitulatif a été généré via OMEGA FACTURE à partir des pièces comptables réelles enregistrées pour la période indiquée.
                   </p>
                   <div className="flex items-center gap-1.5 text-emerald-700 font-semibold pt-1">
                     <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Validation cryptographique effectuée</span>
+                    <span>Calcul vérifié sur pièces</span>
                   </div>
                 </div>
 
@@ -1048,7 +1239,7 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
 
         {/* Centered Toast */}
         {successToast && (
-          <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-xs animate-in fade-in duration-150">
             <div className="relative w-full max-w-sm bg-white dark:bg-[#111622] rounded-3xl p-6 text-center shadow-2xl border border-slate-200 dark:border-slate-800 animate-in zoom-in-95 duration-200 flex flex-col items-center">
               <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-400 flex items-center justify-center mb-4 ring-8 ring-emerald-500/10">
                 <Check className="w-7 h-7 stroke-[2.5]" />
@@ -1064,7 +1255,7 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                 onClick={() => setSuccessToast(null)}
                 className="mt-5 w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-98 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition-all cursor-pointer"
               >
-                D'accord
+                D&apos;accord
               </button>
             </div>
           </div>

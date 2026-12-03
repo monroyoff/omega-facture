@@ -5,26 +5,75 @@ import { usePathname } from 'next/navigation';
 
 /**
  * AutoUpdateWatcher
- * 
- * Système d'auto-mise à jour transparente et autonome.
- * Garantit que TOUTE modification, correction de bug ou déploiement
- * actuel ou futur est pris en compte instantanément sur Web, Mobile (Safari/Chrome),
- * PWA et application native Android SANS AUCUNE ACTION requise de la part de l'utilisateur
- * (aucun rafraîchissement manuel, aucun vidage de cache nécessaire).
+ *
+ * Vérification douce des nouvelles versions côté serveur (toutes les 5 minutes, HTTP 304 = 0 octet).
+ * - Totalement désactivé sur les routes publiques (économie de bande passante & fonctions serverless).
+ * - Coupe-circuit sessionStorage anti-boucle de rechargement.
+ * - Respecte strictement la saisie en cours (isUserTyping).
  */
 
-// Version injectée à la compilation dans le bundle client Next.js
 const COMPILED_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || '';
 const COMPILED_BUILD_TIME = Number(process.env.NEXT_PUBLIC_BUILD_TIME || 0);
+const POLL_INTERVAL_MS = 300000; // 5 minutes
+const MIN_CHECK_GAP_MS = 30000;
+const RELOAD_COOLDOWN_MS = 60000;
+const MAX_RELOADS_WINDOW_MS = 300000;
+const MAX_RELOADS_PER_WINDOW = 2;
+
+const PUBLIC_NO_POLL_PATHS = [
+  '/',
+  '/login',
+  '/register',
+  '/privacy',
+  '/politique-de-confidentialite',
+  '/delete-account',
+  '/suppression-donnees',
+  '/support',
+  '/verify-email',
+  '/confirm-email',
+  '/reset-password',
+];
+
+function isPublicNoPollRoute(pathname: string | null): boolean {
+  if (!pathname || pathname === '/') return true;
+  return PUBLIC_NO_POLL_PATHS.some(
+    (p) => p !== '/' && (pathname === p || pathname.startsWith(p + '/'))
+  );
+}
+
+function canTriggerAutoReload(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const now = Date.now();
+    const lastTs = parseInt(sessionStorage.getItem('omega_auto_reload_last_ts') || '0', 10);
+    if (lastTs && now - lastTs < RELOAD_COOLDOWN_MS) {
+      return false;
+    }
+    const rawHistory = sessionStorage.getItem('omega_auto_reload_history');
+    const history: number[] = rawHistory ? JSON.parse(rawHistory) : [];
+    const recent = history.filter((t) => typeof t === 'number' && now - t < MAX_RELOADS_WINDOW_MS);
+    if (recent.length >= MAX_RELOADS_PER_WINDOW) {
+      return false;
+    }
+    recent.push(now);
+    sessionStorage.setItem('omega_auto_reload_last_ts', String(now));
+    sessionStorage.setItem('omega_auto_reload_history', JSON.stringify(recent));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export const AutoUpdateWatcher: React.FC = () => {
   const pathname = usePathname();
+  const pathnameRef = useRef<string | null>(pathname);
   const currentVersionRef = useRef<string | null>(null);
   const isReloadingRef = useRef<boolean>(false);
   const pendingReloadRef = useRef<boolean>(false);
   const lastCheckTimestampRef = useRef<number>(0);
 
-  // Vérifie si l'utilisateur est activement en train de taper dans un formulaire
+  pathnameRef.current = pathname;
+
   const isUserTyping = (): boolean => {
     if (typeof document === 'undefined') return false;
     const activeEl = document.activeElement;
@@ -35,56 +84,60 @@ export const AutoUpdateWatcher: React.FC = () => {
     return isInput || isEditable;
   };
 
-  // Exécute la mise à jour et la purge intégrale des caches
   const executeAutoReload = async (reason: string = 'new_version') => {
     if (isReloadingRef.current) return;
 
-    // Protection ergonomique : si l'utilisateur est en cours de saisie, reporter à la fin
     if (isUserTyping()) {
-      console.log(`[AutoUpdate] Mise à jour (${reason}) en attente : utilisateur en cours de saisie.`);
       pendingReloadRef.current = true;
       return;
     }
 
+    // Coupe-circuit anti-boucle infinie
+    if (!canTriggerAutoReload()) {
+      console.warn(`[AutoUpdate] Rechargement (${reason}) bloqué par le coupe-circuit anti-boucle.`);
+      return;
+    }
+
     isReloadingRef.current = true;
-    console.log(`[AutoUpdate] Déclenchement de l'auto-mise à jour transparente (${reason})...`);
 
     try {
-      // 1. Purge complète de tous les caches CacheStorage (Service Worker)
       if (typeof window !== 'undefined' && 'caches' in window) {
         const keys = await caches.keys();
         await Promise.all(keys.map((k) => caches.delete(k)));
       }
 
-      // 2. Déclenchement de la mise à jour des Service Workers actifs
       if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
         const regs = await navigator.serviceWorker.getRegistrations();
         for (const reg of regs) {
           await reg.update();
+          if (reg.waiting) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          }
         }
       }
     } catch (e) {
       console.warn('[AutoUpdate] Nettoyage partiel du cache :', e);
     }
 
-    // 3. Rechargement immédiat et sans cache du document
     if (typeof window !== 'undefined') {
       window.location.reload();
     }
   };
 
-  // Interroge le serveur pour vérifier l'existence d'une nouvelle version (Anti-Fuite HTTP 304 = 0 octet)
   const checkForNewVersion = async () => {
     if (isReloadingRef.current) return;
     if (typeof window === 'undefined') return;
 
-    // ÉCONOMIE BANDE PASSANTE : aucune requête si l'onglet est caché ou hors-ligne
+    // Aucun polling sur les routes publiques
+    if (isPublicNoPollRoute(pathnameRef.current)) return;
+
+    // Aucune requête si onglet caché, hors-ligne ou utilisateur en cours de saisie
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (isUserTyping()) return;
 
-    // Anti-rafale : minimum 10s entre deux vérifications
     const now = Date.now();
-    if (now - lastCheckTimestampRef.current < 10000) return;
+    if (now - lastCheckTimestampRef.current < MIN_CHECK_GAP_MS) return;
     lastCheckTimestampRef.current = now;
 
     try {
@@ -97,12 +150,7 @@ export const AutoUpdateWatcher: React.FC = () => {
         },
       });
 
-      // ⚡ HTTP 304 Not Modified : 0 octet transféré, version strictement identique !
-      if (response.status === 304) {
-        return;
-      }
-
-      if (!response.ok) return;
+      if (response.status === 304 || !response.ok) return;
 
       const serverEtag = response.headers.get('etag');
       const data = await response.json();
@@ -115,93 +163,68 @@ export const AutoUpdateWatcher: React.FC = () => {
 
       if (!serverVersion) return;
 
-      // 1. Comparaison avec la version compilée dans le bundle JavaScript actif
       const isBundleOutdated = Boolean(
         COMPILED_VERSION &&
-        COMPILED_VERSION !== 'dev' &&
-        serverVersion !== COMPILED_VERSION
+          COMPILED_VERSION !== 'dev' &&
+          serverVersion !== COMPILED_VERSION
       );
 
       const isBuildTimeOutdated = Boolean(
         COMPILED_BUILD_TIME > 0 &&
-        serverBuildTime > 0 &&
-        serverBuildTime > COMPILED_BUILD_TIME + 2000
+          serverBuildTime > 0 &&
+          serverBuildTime > COMPILED_BUILD_TIME + 2000
       );
 
-      // 2. Comparaison avec la session en cours
       const isSessionOutdated = Boolean(
         currentVersionRef.current &&
-        currentVersionRef.current !== serverVersion
+          currentVersionRef.current !== serverVersion
       );
 
       if (isBundleOutdated || isBuildTimeOutdated || isSessionOutdated) {
-        console.log(
-          `[AutoUpdate] Nouvelle version détectée sur le serveur : ${serverVersion} ` +
-          `(bundle: ${COMPILED_VERSION}, active: ${currentVersionRef.current})`
-        );
         sessionStorage.setItem('omega_client_version', serverVersion);
         currentVersionRef.current = serverVersion;
         await executeAutoReload('version_mismatch');
         return;
       }
 
-      // Initialisation de la version de référence pour la session
       if (!currentVersionRef.current) {
         currentVersionRef.current = serverVersion;
         sessionStorage.setItem('omega_client_version', serverVersion);
       }
     } catch {
-      // Ignorer silencieusement si coupure internet temporaire
+      // Ignorer silencieusement en cas de coupure réseau temporaire
     }
   };
 
   useEffect(() => {
-    // 1. Restauration de la session si existante
-    const saved = sessionStorage.getItem('omega_client_version');
-    if (saved) {
-      currentVersionRef.current = saved;
-    }
+    try {
+      const saved = sessionStorage.getItem('omega_client_version');
+      if (saved) currentVersionRef.current = saved;
+    } catch {}
 
-    // 2. Vérification immédiate au montage
-    checkForNewVersion();
-
-    // 3. Heartbeat anti-fuite toutes les 60 secondes (HTTP 304 = 0 octet, suspendu si onglet masqué)
+    // Polling toutes les 5 minutes (uniquement sur routes applicatives actives)
     const intervalId = setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && !isPublicNoPollRoute(pathnameRef.current)) {
         checkForNewVersion();
       }
-    }, 60000);
+    }, POLL_INTERVAL_MS);
 
-    // 4. Détection du retour au premier plan (smartphone déverrouillé, onglet réactivé)
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && !isPublicNoPollRoute(pathnameRef.current)) {
         checkForNewVersion();
       }
     };
 
-    // 5. Focus sur la fenêtre
-    const handleFocus = () => {
-      checkForNewVersion();
-    };
-
-    // 6. Rétablissement de la connexion réseau
     const handleOnline = () => {
-      checkForNewVersion();
-    };
-
-    // 7. Message du Service Worker (nouvelle version activée)
-    const handleServiceWorkerMessage = (event: MessageEvent) => {
-      if (event.data && (event.data.type === 'SW_ACTIVATED' || event.data.type === 'NEW_VERSION')) {
-        console.log('[AutoUpdate] Signal SW reçu, application de la mise à jour...');
-        executeAutoReload('service_worker_activation');
+      if (!isPublicNoPollRoute(pathnameRef.current)) {
+        checkForNewVersion();
       }
     };
 
-    // 8. Détection de fin de saisie si une mise à jour était différée
     const handleFocusOut = () => {
       if (pendingReloadRef.current) {
         setTimeout(() => {
-          if (!isUserTyping()) {
+          if (!isUserTyping() && pendingReloadRef.current) {
             pendingReloadRef.current = false;
             executeAutoReload('delayed_after_typing');
           }
@@ -209,16 +232,13 @@ export const AutoUpdateWatcher: React.FC = () => {
       }
     };
 
-    // 9. Auto-récupération instantanée en cas d'erreur de chargement de chunk Next.js
     const handleGlobalError = (event: ErrorEvent) => {
       const msg = event?.message || '';
-      const isChunkError =
+      if (
         msg.includes('Loading chunk') ||
         msg.includes('ChunkLoadError') ||
-        msg.includes('Failed to fetch dynamically imported module');
-
-      if (isChunkError) {
-        console.warn('[AutoUpdate] Erreur de chunk détectée suite à un déploiement, actualisation...');
+        msg.includes('Failed to fetch dynamically imported module')
+      ) {
         executeAutoReload('chunk_error_recovery');
       }
     };
@@ -230,39 +250,31 @@ export const AutoUpdateWatcher: React.FC = () => {
         reason.includes('ChunkLoadError') ||
         reason.includes('Failed to fetch dynamically imported module')
       ) {
-        console.warn('[AutoUpdate] Rejet de promesse de chunk détecté, actualisation...');
         executeAutoReload('unhandled_chunk_recovery');
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', handleFocus);
     window.addEventListener('online', handleOnline);
     document.addEventListener('focusout', handleFocusOut);
     window.addEventListener('error', handleGlobalError);
     window.addEventListener('unhandledrejection', handleUnhandledRejection);
 
-    if (navigator.serviceWorker) {
-      navigator.serviceWorker.addEventListener('message', handleServiceWorkerMessage);
-    }
-
     return () => {
       clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', handleFocus);
       window.removeEventListener('online', handleOnline);
       document.removeEventListener('focusout', handleFocusOut);
       window.removeEventListener('error', handleGlobalError);
       window.removeEventListener('unhandledrejection', handleUnhandledRejection);
-      if (navigator.serviceWorker) {
-        navigator.serviceWorker.removeEventListener('message', handleServiceWorkerMessage);
-      }
     };
   }, []);
 
-  // 10. Vérification à chaque navigation de route dans l'application
+  // Vérification douce lors du passage vers une route applicative protégée
   useEffect(() => {
-    checkForNewVersion();
+    if (!isPublicNoPollRoute(pathname)) {
+      checkForNewVersion();
+    }
   }, [pathname]);
 
   return null;

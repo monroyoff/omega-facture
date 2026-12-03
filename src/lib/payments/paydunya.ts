@@ -27,20 +27,17 @@ export interface PayDunyaInvoiceResponse {
  * Récupère la configuration PayDunya depuis les variables d'environnement
  */
 export function getPayDunyaConfig() {
-  const masterKey =
+  const masterKey = (
     process.env.PAYDUNYA_MASTER_KEY ||
     process.env.PAYDUNYA_PUBLIC_KEY ||
-    'CN2QIqsD-0NnK-Nb1H-gRvY-Qvfpv3uupfir';
-  const privateKey =
-    process.env.PAYDUNYA_PRIVATE_KEY ||
-    'test_private_2WHxjYF58S2MKuHhoE18NnwIj84';
-  const token =
-    process.env.PAYDUNYA_TOKEN ||
-    'FPTa6qUzfCkSeSEWdMJl';
-  const mode = process.env.PAYDUNYA_MODE || 'test';
+    ''
+  ).trim();
+  const privateKey = (process.env.PAYDUNYA_PRIVATE_KEY || '').trim();
+  const token = (process.env.PAYDUNYA_TOKEN || '').trim();
+  const mode = (process.env.PAYDUNYA_MODE || (privateKey.startsWith('live_') ? 'live' : 'test')).trim();
   const isTest = mode === 'test' || privateKey.startsWith('test_');
 
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://www.omegafacture.site';
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || 'https://omegafacture.site').replace(/\/+$/, '');
 
   // URLs officielles PayDunya Checkout API
   const apiBaseUrl = isTest

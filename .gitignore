@@ -32,3 +32,11 @@ out/
 tsconfig.tsbuildinfo
 _legacy/
 android-builds/
+
+# Vercel
+.vercel
+
+# Android Keystores & Signing Secrets
+*.jks
+*.keystore
+android/keystore.properties

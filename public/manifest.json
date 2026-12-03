@@ -1,8 +1,9 @@
 {
+  "id": "/",
   "name": "OMEGA FACTURE — Facturation, Devis & Pilotage UEMOA",
   "short_name": "OMEGA FACTURE",
   "description": "SaaS B2B de facturation, devis et pilotage financier pour les entreprises de la zone UEMOA en FCFA.",
-  "start_url": "/dashboard",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",

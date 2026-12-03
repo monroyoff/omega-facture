@@ -84,9 +84,9 @@ export async function POST(
     const lastName = String(body?.lastName || '').trim();
     const password = String(body?.password || '').trim();
 
-    if (!password || password.length < 6) {
+    if (!password || password.length < 8) {
       return NextResponse.json(
-        { success: false, error: 'Veuillez choisir un mot de passe d’au moins 6 caractères.' },
+        { success: false, error: 'Veuillez choisir un mot de passe d’au moins 8 caractères.' },
         { status: 400 }
       );
     }
@@ -179,6 +179,27 @@ export async function POST(
       const existingAppMeta = (signInData.user.app_metadata || {}) as Record<string, any>;
       finalFirstName = firstName || existingMeta.firstName || computedName;
       finalLastName = lastName || existingMeta.lastName || '';
+
+      // Empêcher l'écrasement silencieux d'un compte déjà propriétaire d'une autre entreprise
+      const { data: existingOwned } = await admin
+        .from('companies')
+        .select('id, name')
+        .eq('user_id', userId)
+        .neq('id', comp.id)
+        .limit(1)
+        .maybeSingle();
+
+      if (existingOwned && body?.confirmCompanySwitch !== true) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'EXISTING_COMPANY_OWNER',
+            existingCompanyName: existingOwned.name,
+            error: `Cet email est déjà propriétaire de l’entreprise « ${existingOwned.name} ». Utilisez une autre adresse email professionnelle pour rejoindre « ${comp.name} ».`,
+          },
+          { status: 409 }
+        );
+      }
 
       await admin.auth.admin.updateUserById(userId, {
         user_metadata: {

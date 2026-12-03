@@ -16,52 +16,74 @@ import {
   AlertCircle,
   Loader2,
   Key,
-  CheckCircle2,
 } from 'lucide-react';
 import { useInvoices } from '@/lib/store/invoice-context';
+import { createClient } from '@/lib/supabase/client';
 
 function VerifyEmailContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { pendingVerificationUser, resendVerificationEmail, confirmEmailVerification } = useInvoices();
+  const { pendingVerificationUser, syncSessionFromSupabase } = useInvoices();
 
   const urlEmail = searchParams.get('email');
-  const [storedToken, setStoredToken] = useState<string>('');
   const [otpInput, setOtpInput] = useState('');
   const [otpError, setOtpError] = useState('');
+  const [verifying, setVerifying] = useState(false);
 
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem('facturo:v1:pending_verification');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed?.token) setStoredToken(parsed.token);
-      }
-    } catch (e) {}
-  }, []);
-
-  const userEmail = urlEmail || pendingVerificationUser?.email || 'votre.adresse@domaine.com';
-  const userToken = storedToken || pendingVerificationUser?.token || 'active-token';
+  const userEmail = (urlEmail || pendingVerificationUser?.email || '').trim().toLowerCase();
 
   const [resending, setResending] = useState(false);
   const [resendSuccess, setResendSuccess] = useState(false);
+  const [resendError, setResendError] = useState('');
   const [countdown, setCountdown] = useState(0);
   const [copied, setCopied] = useState(false);
 
-  const handleVerifyOtp = (e?: React.FormEvent) => {
+  const handleVerifyOtp = async (e?: React.FormEvent, overrideCode?: string) => {
     if (e) e.preventDefault();
-    const clean = otpInput.replace(/\D/g, '');
-    if (clean.length < 6) {
-      setOtpError('Veuillez saisir le code à 6 chiffres reçu par email');
+    if (verifying) return;
+
+    const clean = (overrideCode ?? otpInput).replace(/\D/g, '');
+    if (!userEmail || !userEmail.includes('@')) {
+      setOtpError("Adresse email introuvable. Veuillez vous réinscrire ou vous connecter.");
       return;
     }
-    confirmEmailVerification(userEmail);
-    router.push(`/confirm-email?token=${userToken}&email=${encodeURIComponent(userEmail)}`);
-  };
+    if (clean.length !== 6) {
+      setOtpError('Veuillez saisir le code à 6 chiffres reçu par email.');
+      return;
+    }
 
-  const handleInstantActivate = () => {
-    confirmEmailVerification(userEmail);
-    router.replace('/dashboard');
+    setVerifying(true);
+    setOtpError('');
+
+    try {
+      const supabase = createClient();
+      const { data, error } = await supabase.auth.verifyOtp({
+        email: userEmail,
+        token: clean,
+        type: 'signup',
+      });
+
+      if (error || !data?.session) {
+        setOtpError(
+          error?.message?.toLowerCase().includes('expired')
+            ? 'Ce code de vérification a expiré. Cliquez sur « Renvoyer le lien de confirmation » ci-dessous.'
+            : 'Code de sécurité invalide ou expiré. Vérifiez le code à 6 chiffres reçu par email.'
+        );
+        setVerifying(false);
+        return;
+      }
+
+      try {
+        localStorage.removeItem('facturo:v1:pending_verification');
+        localStorage.removeItem('facturo:v1:is_logged_out');
+      } catch {}
+
+      await syncSessionFromSupabase?.();
+      router.replace('/confirm-email?verified=true');
+    } catch {
+      setOtpError('Erreur réseau lors de la vérification du code. Veuillez réessayer.');
+      setVerifying(false);
+    }
   };
 
   // Countdown timer for resend
@@ -74,35 +96,60 @@ function VerifyEmailContent() {
 
   const handleResend = async () => {
     if (countdown > 0 || resending) return;
+    if (!userEmail || !userEmail.includes('@')) {
+      setResendError("Aucune adresse email valide disponible pour le renvoi.");
+      return;
+    }
+
     setResending(true);
     setResendSuccess(false);
+    setResendError('');
 
     try {
-      await resendVerificationEmail(userEmail);
-      setResendSuccess(true);
-      setCountdown(30);
-      setTimeout(() => setResendSuccess(false), 5000);
-    } catch (e) {
-      console.error('Erreur lors du renvoi :', e);
+      const supabase = createClient();
+      const origin =
+        typeof window !== 'undefined' && window.location.origin
+          ? window.location.origin
+          : 'https://omegafacture.site';
+
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: userEmail,
+        options: {
+          emailRedirectTo: `${origin}/auth/confirm`,
+        },
+      });
+
+      if (error) {
+        setResendError(
+          error.message || "Impossible de renvoyer l'email pour le moment. Réessayez dans quelques instants."
+        );
+      } else {
+        setResendSuccess(true);
+        setCountdown(60);
+        setTimeout(() => setResendSuccess(false), 6000);
+      }
+    } catch {
+      setResendError("Erreur réseau lors du renvoi de l'email de confirmation.");
     } finally {
       setResending(false);
     }
   };
 
   const handleCopyEmail = () => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+    if (userEmail && typeof navigator !== 'undefined' && navigator.clipboard) {
       navigator.clipboard.writeText(userEmail);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
   };
 
-  // Detect webmail provider
-  const isGmail = userEmail.toLowerCase().includes('@gmail');
+  const displayEmail = userEmail || 'votre.adresse@domaine.com';
+  const isGmail = displayEmail.includes('@gmail');
   const isOutlook =
-    userEmail.toLowerCase().includes('@outlook') ||
-    userEmail.toLowerCase().includes('@hotmail') ||
-    userEmail.toLowerCase().includes('@live');
+    displayEmail.includes('@outlook') ||
+    displayEmail.includes('@hotmail') ||
+    displayEmail.includes('@live');
 
   return (
     <div className="min-h-screen bg-[#F8F9FA] dark:bg-[#070a0f] flex flex-col justify-center py-10 sm:px-6 lg:px-8 relative overflow-hidden">
@@ -150,13 +197,13 @@ function VerifyEmailContent() {
               Vérifiez votre boîte mail
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
-              Nous avons envoyé un lien de confirmation sécurisé à l'adresse :
+              Nous avons envoyé un email de confirmation sécurisé à l&apos;adresse :
             </p>
 
             {/* Recipient Email Pill */}
             <div className="mt-3 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-200">
               <Mail className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400 shrink-0" />
-              <span className="truncate max-w-[260px] sm:max-w-xs">{userEmail}</span>
+              <span className="truncate max-w-[260px] sm:max-w-xs">{displayEmail}</span>
               <button
                 type="button"
                 onClick={handleCopyEmail}
@@ -168,45 +215,59 @@ function VerifyEmailContent() {
             </div>
           </div>
 
-          {/* OTP Code Form — Direct Activation from Smartphone Email */}
-          <form onSubmit={handleVerifyOtp} className="p-5 rounded-2xl bg-gradient-to-b from-brand-50/80 to-slate-50 dark:from-brand-950/30 dark:to-slate-900/40 border-2 border-brand-200/80 dark:border-brand-800/60 text-center space-y-3.5 shadow-sm">
+          {/* OTP Code Form — Vérification réelle via Supabase Auth verifyOtp */}
+          <form
+            onSubmit={handleVerifyOtp}
+            className="p-5 rounded-2xl bg-gradient-to-b from-brand-50/80 to-slate-50 dark:from-brand-950/30 dark:to-slate-900/40 border-2 border-brand-200/80 dark:border-brand-800/60 text-center space-y-3.5 shadow-sm"
+          >
             <div className="flex items-center justify-center gap-1.5 text-brand-900 dark:text-brand-300 text-xs font-black uppercase tracking-wider">
               <Key className="w-4 h-4 text-brand-600" />
               <span>Saisir le Code de Sécurité (6 chiffres)</span>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-              Vous avez reçu l'email sur votre smartphone ? Recopiez simplement les 6 chiffres ici :
+              Recopiez le code à 6 chiffres reçu dans l&apos;email d&apos;OMEGA FACTURE ou cliquez directement sur le lien de confirmation dans votre messagerie :
             </p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 max-w-xs mx-auto">
               <input
                 type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
                 maxLength={6}
+                disabled={verifying}
                 value={otpInput}
                 onChange={(e) => {
-                  const val = e.target.value.replace(/\D/g, '');
+                  const val = e.target.value.replace(/\D/g, '').slice(0, 6);
                   setOtpInput(val);
                   setOtpError('');
-                  if (val.length === 6) {
-                    confirmEmailVerification(userEmail);
-                    router.push(`/confirm-email?token=${userToken}&email=${encodeURIComponent(userEmail)}`);
-                  }
                 }}
-                placeholder="Ex: 849201"
-                className="w-full text-center text-2xl font-black tracking-widest py-2.5 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#151c2c] text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-brand-500 font-mono shadow-inner"
+                placeholder="000000"
+                className="w-full text-center text-2xl font-black tracking-widest py-2.5 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#151c2c] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500 font-mono shadow-inner disabled:opacity-60"
               />
               <button
                 type="submit"
-                className="w-full sm:w-auto py-3 px-5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs shadow-md transition-all active:scale-98 cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
+                disabled={verifying || otpInput.replace(/\D/g, '').length !== 6}
+                className="w-full sm:w-auto py-3 px-5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs shadow-md transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                <span>Valider</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                {verifying ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Vérification...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Valider</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </>
+                )}
               </button>
             </div>
             {otpError && (
-              <p className="text-xs text-rose-500 font-semibold">{otpError}</p>
+              <div className="flex items-center justify-center gap-1.5 text-xs text-rose-600 dark:text-rose-400 font-semibold">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>{otpError}</span>
+              </div>
             )}
           </form>
-
 
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 text-left text-xs space-y-2.5">
             <div className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
@@ -214,12 +275,12 @@ function VerifyEmailContent() {
               <span>Comment activer votre compte ?</span>
             </div>
             <ol className="list-decimal list-inside space-y-1.5 text-slate-500 dark:text-slate-400 pl-1 leading-relaxed">
-              <li>Ouvrez votre messagerie électronique.</li>
-              <li>Recherchez le message d'<strong>OMEGA FACTURE</strong>.</li>
+              <li>Ouvrez votre messagerie électronique (vérifiez également vos courriers indésirables).</li>
+              <li>Recherchez le message d&apos;<strong>OMEGA FACTURE</strong>.</li>
               <li>
-                Cliquez sur le lien <strong className="text-slate-800 dark:text-slate-200">« Confirmer mon adresse email »</strong>.
+                Cliquez sur le lien <strong className="text-slate-800 dark:text-slate-200">« Confirmer mon adresse email »</strong> ou saisissez le code à 6 chiffres ci-dessus.
               </li>
-              <li>Vous serez automatiquement redirigé vers votre tableau de bord activé.</li>
+              <li>Votre espace professionnel sera immédiatement activé.</li>
             </ol>
           </div>
 
@@ -229,7 +290,7 @@ function VerifyEmailContent() {
               href="https://mail.google.com"
               target="_blank"
               rel="noopener noreferrer"
-              className={`flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border text-xs font-bold transition-all shadow-2xs active:scale-98 ${
+              className={`flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border text-xs font-bold transition-all shadow-sm active:scale-[0.98] ${
                 isGmail
                   ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 text-rose-700 dark:text-rose-300 hover:bg-rose-100'
                   : 'bg-white dark:bg-[#151c2c] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50'
@@ -243,7 +304,7 @@ function VerifyEmailContent() {
               href="https://outlook.live.com"
               target="_blank"
               rel="noopener noreferrer"
-              className={`flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border text-xs font-bold transition-all shadow-2xs active:scale-98 ${
+              className={`flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border text-xs font-bold transition-all shadow-sm active:scale-[0.98] ${
                 isOutlook
                   ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-200 text-blue-700 dark:text-blue-300 hover:bg-blue-100'
                   : 'bg-white dark:bg-[#151c2c] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50'
@@ -254,34 +315,24 @@ function VerifyEmailContent() {
             </a>
           </div>
 
-          {/* Feedback Toast */}
+          {/* Feedback Toasts */}
           {resendSuccess && (
             <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs flex items-center justify-center gap-2 animate-in fade-in duration-150">
-              <Check className="w-4 h-4 text-emerald-600" />
+              <Check className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>Un nouvel email de confirmation vient de vous être envoyé !</span>
             </div>
           )}
 
-          {/* Option d'activation directe sans attente (Garantie de non-blocage) */}
-          <div className="p-3.5 rounded-2xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/60 text-center space-y-2">
-            <p className="text-[11px] text-slate-600 dark:text-slate-300 font-medium">
-              L'email tarde à arriver ou a été classé dans vos spams ?
-            </p>
-            <button
-              type="button"
-              onClick={handleInstantActivate}
-              className="inline-flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition-all cursor-pointer active:scale-98"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>Activer mon compte immédiatement & Accéder au Dashboard</span>
-            </button>
-          </div>
+          {resendError && (
+            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs flex items-center justify-center gap-2 animate-in fade-in duration-150">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{resendError}</span>
+            </div>
+          )}
 
           {/* Resend CTA */}
           <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-            <span className="text-slate-400">
-              Vous n'avez rien reçu ?
-            </span>
+            <span className="text-slate-400">Vous n&apos;avez rien reçu ?</span>
 
             <button
               type="button"
@@ -300,8 +351,6 @@ function VerifyEmailContent() {
             </button>
           </div>
 
-
-
           {/* Change Email or Login */}
           <div className="text-xs text-slate-400 flex items-center justify-center gap-3">
             <Link href="/register" className="hover:text-slate-600 dark:hover:text-slate-200 underline">
@@ -316,7 +365,7 @@ function VerifyEmailContent() {
 
         {/* Footer */}
         <div className="mt-6 text-center text-xs text-slate-400">
-          <span>© 2026 OMEGA FACTURE • Vérifiez vos spams si l'email tarde à arriver</span>
+          <span>© {new Date().getFullYear()} OMEGA FACTURE • Vérifiez vos spams si l&apos;email tarde à arriver</span>
         </div>
       </div>
     </div>

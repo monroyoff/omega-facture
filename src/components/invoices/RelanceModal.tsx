@@ -56,17 +56,17 @@ export const RelanceModal: React.FC<RelanceModalProps> = ({
       if (diffDays === 1) {
         // J-1 (Veille de l'échéance)
         setCustomMessage(
-          `Bonjour ${invoice.client.name} (${invoice.client.company}),\n\nNous vous rappelons courtoisement que la facture *${invoice.number}* d'un montant de *${formatFCFA(remainingAmount)}* arrive à échéance demain le ${formatDateFR(invoice.dueDate)}.\n\nMerci de bien vouloir préparer son règlement par Mobile Money MTN/Moov ou virement bancaire.\n\nNous restons à votre entière disposition pour toute question.\nCordialement,\nLa Direction Financière`
+          `Bonjour ${invoice.client.name} (${invoice.client.company}),\n\nNous vous rappelons courtoisement que la facture *${invoice.number}* d'un montant de *${formatFCFA(remainingAmount, invoice.currency)}* arrive à échéance demain le ${formatDateFR(invoice.dueDate)}.\n\nMerci de bien vouloir préparer son règlement par ${invoice.currency?.toUpperCase() === 'EUR' ? 'virement bancaire (SEPA / IBAN)' : 'Mobile Money (MTN/Moov/Wave) ou virement bancaire'}.\n\nNous restons à votre entière disposition pour toute question.\nCordialement,\nLa Direction Financière`
         );
       } else if (diffDays === 0) {
         // Jour J (Échéance aujourd'hui)
         setCustomMessage(
-          `Bonjour ${invoice.client.name} (${invoice.client.company}),\n\nNous vous informons que la facture *${invoice.number}* d'un montant de *${formatFCFA(remainingAmount)}* arrive à échéance aujourd'hui (${formatDateFR(invoice.dueDate)}).\n\nMerci de bien vouloir procéder à son règlement par Mobile Money MTN/Moov ou virement bancaire.\n\nCordialement,\nLa Direction Financière`
+          `Bonjour ${invoice.client.name} (${invoice.client.company}),\n\nNous vous informons que la facture *${invoice.number}* d'un montant de *${formatFCFA(remainingAmount, invoice.currency)}* arrive à échéance aujourd'hui (${formatDateFR(invoice.dueDate)}).\n\nMerci de bien vouloir procéder à son règlement par ${invoice.currency?.toUpperCase() === 'EUR' ? 'virement bancaire (SEPA / IBAN)' : 'Mobile Money (MTN/Moov/Wave) ou virement bancaire'}.\n\nCordialement,\nLa Direction Financière`
         );
       } else {
         // J+1 et au-delà (Retard constaté)
         setCustomMessage(
-          `Bonjour ${invoice.client.name} (${invoice.client.company}),\n\nSauf erreur de notre part, nous constatons que la facture *${invoice.number}* d'un montant de *${formatFCFA(remainingAmount)}*, échue le ${formatDateFR(invoice.dueDate)} (soit ${Math.max(1, daysOverdue)} jours de retard), reste impayée à ce jour.\n\nMerci de bien vouloir procéder à son règlement au plus vite par Mobile Money MTN/Moov ou virement bancaire.\n\nNous restons à votre disposition pour toute question.\nCordialement,\nLa Direction Financière`
+          `Bonjour ${invoice.client.name} (${invoice.client.company}),\n\nSauf erreur de notre part, nous constatons que la facture *${invoice.number}* d'un montant de *${formatFCFA(remainingAmount, invoice.currency)}*, échue le ${formatDateFR(invoice.dueDate)} (soit ${Math.max(1, daysOverdue)} jours de retard), reste impayée à ce jour.\n\nMerci de bien vouloir procéder à son règlement au plus vite par ${invoice.currency?.toUpperCase() === 'EUR' ? 'virement bancaire (SEPA / IBAN)' : 'Mobile Money (MTN/Moov/Wave) ou virement bancaire'}.\n\nNous restons à votre disposition pour toute question.\nCordialement,\nLa Direction Financière`
         );
       }
       setRelanceSuccess(null);
@@ -75,17 +75,24 @@ export const RelanceModal: React.FC<RelanceModalProps> = ({
 
   if (!isOpen || !invoice) return null;
 
-  const cleanPhone = invoice.client.phone.replace(/[^0-9]/g, '');
+  const cleanPhone = (invoice.client.phone || '').replace(/[^0-9]/g, '');
 
   const handleWhatsAppRelance = () => {
-    window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(customMessage)}`, '_blank');
+    const waUrl = cleanPhone
+      ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(customMessage)}`
+      : `https://wa.me/?text=${encodeURIComponent(customMessage)}`;
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
     onRelanceSent?.(invoice, 'WhatsApp');
     setRelanceSuccess('Relance WhatsApp transmise avec succès !');
   };
 
   const handleEmailRelance = () => {
     const subject = `[RELANCE ÉCHÉANCE] Facture impayée ${invoice.number} - ${invoice.client.company}`;
-    window.open(`mailto:${invoice.client.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(customMessage)}`, '_blank');
+    window.open(
+      `mailto:${encodeURIComponent(invoice.client.email || '')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(customMessage)}`,
+      '_blank',
+      'noopener,noreferrer'
+    );
     onRelanceSent?.(invoice, 'Email');
     setRelanceSuccess('Relance par Email transmise avec succès !');
   };
@@ -187,7 +194,7 @@ export const RelanceModal: React.FC<RelanceModalProps> = ({
                 Montant en Souffrance :
               </span>
               <span className="font-extrabold text-base text-rose-600 dark:text-rose-400 block mt-0.5">
-                {formatFCFA(remainingAmount)}
+                {formatFCFA(remainingAmount, invoice.currency)}
               </span>
               <span className="text-[10px] text-slate-400 block">
                 Échue le {formatDateFR(invoice.dueDate)}

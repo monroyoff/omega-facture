@@ -2,7 +2,6 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { Client, Invoice, InvoiceStatus, InvoiceItem, DashboardKPIs, SubscriptionPlan } from '@/lib/types';
-import { mockClients, mockInvoices } from '@/lib/mock-data';
 import { ToastNotification, type ToastMessage } from '@/components/ui/ToastNotification';
 import {
   fetchSupabaseData,
@@ -19,7 +18,6 @@ import {
   supabaseUpdateProduct,
   supabaseDeleteProduct,
   supabaseAddPayment,
-  supabaseUpdateCompanySubscription,
   supabaseUpdateCompanyProfile,
 } from '@/lib/supabase/services';
 import {
@@ -269,6 +267,7 @@ export interface UserProfile {
   firstName?: string;
   lastName?: string;
   email: string;
+  companyEmail?: string;
   phone?: string;
   authMethod?: 'email' | 'phone';
   role: string;
@@ -279,7 +278,6 @@ export interface UserProfile {
   country?: string;
   defaultVatRate?: number;
   emailVerified?: boolean;
-  password?: string;
   plan?: SubscriptionPlan;
   subscriptionStatus?: string;
   subscriptionExpiresAt?: string;
@@ -287,6 +285,8 @@ export interface UserProfile {
   ifu?: string;
   rccm?: string;
   address?: string;
+  invoicePrefix?: string;
+  paymentTerms?: number;
   signatoryName?: string;
   signatureImage?: string;
   momoNumber?: string;
@@ -355,8 +355,8 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionPlan, PlanConfig> = {
 };
 
 export const DEFAULT_USER: UserProfile = {
-  id: '00000000-0000-0000-0000-000000000000',
-  companyId: 'c0000000-0000-0000-0000-000000000000',
+  id: '',
+  companyId: '',
   name: 'Utilisateur',
   firstName: 'Utilisateur',
   lastName: '',
@@ -373,78 +373,36 @@ export const DEFAULT_USER: UserProfile = {
 
 export const KNOWN_USERS_SEED: Record<string, UserProfile> = {};
 
-export const getUserRegistry = (): Record<string, UserProfile> => {
-  if (typeof window === 'undefined') return { ...KNOWN_USERS_SEED };
-  try {
-    const raw = localStorage.getItem('facturo:v1:users_registry');
-    const parsed = raw ? JSON.parse(raw) : {};
-    return { ...KNOWN_USERS_SEED, ...parsed };
-  } catch (e) {
-    return { ...KNOWN_USERS_SEED };
-  }
+// Registre local désactivé : authentification 100 % gérée par Supabase Auth (zéro mot de passe en localStorage)
+export const getUserRegistry = (): Record<string, UserProfile> => ({});
+
+export const saveUserToRegistry = (_user: UserProfile) => {
+  // No-op conservé uniquement pour compatibilité d'import ; aucun secret ni registre stocké en localStorage
 };
 
-export const saveUserToRegistry = (user: UserProfile) => {
+export const findUserInRegistry = (_identifier: string): UserProfile | undefined => undefined;
+
+function sanitizeUserForCache(user: UserProfile): UserProfile {
+  const { password: _removed, ...safe } = user as UserProfile & { password?: unknown };
+  return safe;
+}
+
+function persistAuthCache(isAuth: boolean, user: UserProfile | null) {
   if (typeof window === 'undefined') return;
   try {
-    const registry = getUserRegistry();
-    if (user.email) {
-      const emailKey = user.email.toLowerCase().trim();
-      registry[emailKey] = { ...registry[emailKey], ...user };
-    }
-    if (user.phone) {
-      const norm = normalizePhone(user.phone);
-      const digits = cleanPhoneDigits(user.phone);
-      if (norm) registry[norm] = { ...registry[norm], ...user };
-      if (digits) registry[digits] = { ...registry[digits], ...user };
-    }
-    localStorage.setItem('facturo:v1:users_registry', JSON.stringify(registry));
-  } catch (e) {}
-};
+    localStorage.setItem(
+      'facturo:v1:auth',
+      JSON.stringify({
+        isAuthenticated: isAuth,
+        currentUser: user ? sanitizeUserForCache(user) : null,
+      })
+    );
+  } catch {}
+}
 
-/**
- * Recherche polyvalente d'un utilisateur par Email OU par Numéro de Téléphone
- */
-export const findUserInRegistry = (identifier: string): UserProfile | undefined => {
-  if (!identifier) return undefined;
-  const registry = getUserRegistry();
-  const raw = identifier.trim();
-  const clean = raw.toLowerCase();
-
-  // 1. Clé exacte dans le registre (email ou téléphone)
-  if (registry[clean]) return registry[clean];
-  if (registry[raw]) return registry[raw];
-
-  // 2. Si c'est un numéro de téléphone
-  if (isPhoneIdentifier(raw)) {
-    const norm = normalizePhone(raw);
-    const digits = cleanPhoneDigits(raw);
-
-    if (registry[norm]) return registry[norm];
-    if (registry[digits]) return registry[digits];
-
-    // Recherche dans les objets utilisateurs
-    for (const u of Object.values(registry)) {
-      if (!u.phone) continue;
-      const uDigits = cleanPhoneDigits(u.phone);
-      const uNorm = normalizePhone(u.phone);
-      if (uNorm === norm || uDigits === digits) return u;
-      // Tolérance sur les 8 derniers chiffres
-      if (digits.length >= 8 && uDigits.length >= 8) {
-        if (digits.endsWith(uDigits.slice(-8)) || uDigits.endsWith(digits.slice(-8))) {
-          return u;
-        }
-      }
-    }
-  }
-
-  // 3. Recherche dans les objets par email
-  for (const u of Object.values(registry)) {
-    if (u.email && u.email.toLowerCase() === clean) return u;
-  }
-
-  return undefined;
-};
+function isValidUuid(value?: string | null): value is string {
+  return Boolean(value && value.length === 36 && value.includes('-'));
+}
 
 interface InvoiceContextType {
   invoices: Invoice[];
@@ -475,6 +433,7 @@ interface InvoiceContextType {
   updateClient: (id: string, updated: Partial<Client>) => void;
   deleteClient?: (id: string) => void;
   addProduct: (product: Omit<Product, 'id'>) => Product;
+  updateProduct: (id: string, updated: Partial<Product>) => void;
   deleteProduct?: (id: string) => void;
   addPayment: (payment: Omit<PaymentRecord, 'id'>) => void;
   getInvoice: (id: string) => Invoice | undefined;
@@ -483,6 +442,7 @@ interface InvoiceContextType {
   authLoading: boolean;
   isDataLoading: boolean;
   refreshData: () => Promise<void>;
+  syncSessionFromSupabase?: () => Promise<UserProfile | null>;
   pendingVerificationUser: PendingVerificationUser | null;
   login: (
     emailOrPhone?: string,
@@ -556,36 +516,146 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [selectedPeriod, setSelectedPeriod] = useState<string>(() => getCurrentMonthPeriodId());
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
-  const [authLoading, setAuthLoading] = useState<boolean>(false);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [isDataLoading, setIsDataLoading] = useState<boolean>(true);
   const [pendingVerificationUser, setPendingVerificationUser] = useState<PendingVerificationUser | null>(null);
 
   /**
-   * Charge les données de facturation strictement isolées pour une société donnée
+   * Construit un UserProfile propre et sans secret à partir d'une session Supabase Auth vérifiée
+   */
+  const hydrateSupabaseUser = useCallback(async (sbUser: any): Promise<UserProfile | null> => {
+    if (!sbUser) return null;
+    const meta = (sbUser.user_metadata || {}) as Record<string, any>;
+    const sbEmail: string = sbUser.email || '';
+    const isPhoneAuth = meta.authMethod === 'phone' || sbEmail.endsWith('@phone.omegafacture.site');
+    const isVerified = Boolean(sbUser.confirmed_at || sbUser.email_confirmed_at || isPhoneAuth);
+    if (!isVerified) return null;
+
+    const contactEmail = typeof meta.contact_email === 'string' ? meta.contact_email.trim() : '';
+    const loginEmail = isPhoneAuth ? contactEmail : sbEmail;
+    const phone = meta.phone || undefined;
+    const fullName =
+      `${meta.firstName || ''} ${meta.lastName || ''}`.trim() ||
+      meta.organization ||
+      (isPhoneAuth ? phone : sbEmail.split('@')[0]) ||
+      'Utilisateur';
+
+    const access = await fetchMyCompanyAccess();
+    const userCountry = access?.companyMeta?.country || meta.country || 'Bénin';
+    const userVat =
+      access?.companyMeta?.defaultVat !== undefined
+        ? access.companyMeta.defaultVat
+        : meta.defaultVatRate !== undefined
+        ? meta.defaultVatRate
+        : getCountryStandardVatRate(userCountry);
+
+    const companyId =
+      access?.found && isValidUuid(access.companyId)
+        ? access.companyId
+        : await getOrCreateUserCompany(
+            sbUser.id,
+            meta.organization,
+            contactEmail || sbEmail,
+            userCountry,
+            userVat
+          );
+
+    const resolvedRole: TeamRole = access?.role ? normalizeTeamRole(access.role) : 'owner';
+
+    // Conserver uniquement les préférences visuelles locales (avatar, signature) si le même user.id
+    let cachedVisuals: Partial<UserProfile> = {};
+    try {
+      const savedAuth = localStorage.getItem('facturo:v1:auth');
+      if (savedAuth) {
+        const parsed = JSON.parse(savedAuth);
+        if (parsed?.currentUser?.id === sbUser.id) {
+          if (parsed.currentUser.avatar) cachedVisuals.avatar = parsed.currentUser.avatar;
+          if (parsed.currentUser.signatoryName) cachedVisuals.signatoryName = parsed.currentUser.signatoryName;
+          if (parsed.currentUser.signatureImage) cachedVisuals.signatureImage = parsed.currentUser.signatureImage;
+        }
+      }
+    } catch {}
+
+    let expiryIso: string | undefined;
+    if (access?.subscriptionStatus && access.subscriptionStatus.includes('expires:')) {
+      expiryIso = access.subscriptionStatus.split('expires:')[1];
+    } else if (access?.subscriptionUpdatedAt && access.plan && access.plan !== 'free') {
+      expiryIso = new Date(new Date(access.subscriptionUpdatedAt).getTime() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    }
+
+    const isExpired =
+      access?.subscriptionStatus === 'expired' ||
+      Boolean(access?.plan && access.plan !== 'free' && expiryIso && !isNaN(new Date(expiryIso).getTime()) && new Date(expiryIso).getTime() <= Date.now());
+
+    const serverPlan: SubscriptionPlan = isExpired ? 'free' : (access?.plan || 'free');
+
+    return sanitizeUserForCache({
+      id: sbUser.id,
+      companyId: isValidUuid(companyId) ? companyId : '',
+      name: fullName,
+      firstName: meta.firstName || fullName,
+      lastName: meta.lastName || '',
+      email: loginEmail,
+      companyEmail: access?.companyMeta?.email || contactEmail || (!isPhoneAuth ? sbEmail : undefined),
+      phone: phone || access?.companyMeta?.phone || undefined,
+      authMethod: isPhoneAuth ? 'phone' : 'email',
+      organization: access?.companyName || meta.organization || 'Mon Entreprise',
+      country: userCountry,
+      defaultVatRate: userVat,
+      role: access?.roleLabel || TEAM_ROLE_LABELS[resolvedRole],
+      teamRole: resolvedRole,
+      isCompanyOwner: access?.isOwner ?? (resolvedRole === 'owner'),
+      plan: serverPlan,
+      subscriptionStatus: isExpired ? 'expired' : (access?.subscriptionStatus || (serverPlan !== 'free' ? 'active' : 'free')),
+      subscriptionExpiresAt: expiryIso,
+      subscriptionUpdatedAt: access?.subscriptionUpdatedAt,
+      ifu: access?.companyMeta?.ifu || undefined,
+      rccm: access?.companyMeta?.rccm || undefined,
+      address: access?.companyMeta?.address || undefined,
+      momoNumber: access?.companyMeta?.momoNumber || undefined,
+      avatar:
+        cachedVisuals.avatar ||
+        `https://ui-avatars.com/api/?name=${encodeURIComponent(fullName)}&background=2563eb&color=fff&size=160&bold=true`,
+      signatoryName: cachedVisuals.signatoryName,
+      signatureImage: cachedVisuals.signatureImage,
+      emailVerified: true,
+    });
+  }, []);
+
+  /**
+   * Charge les données de facturation strictement isolées pour une société donnée.
+   * Le serveur (Supabase) est l'unique source de vérité (aucune ré-insertion de factures supprimées,
+   * aucune auto-élévation de plan depuis localStorage).
    */
   const loadUserData = async (user: UserProfile, isSilent: boolean = false) => {
     if (!isSilent) setIsDataLoading(true);
     let companyId = user.companyId;
-    if (!companyId) {
+    if (!isValidUuid(companyId)) {
       companyId = await getOrCreateUserCompany(
         user.id,
         user.organization,
-        user.email,
+        user.companyEmail || user.email,
         user.country,
         user.defaultVatRate
       );
-      user.companyId = companyId;
-      saveUserToRegistry(user);
+      if (isValidUuid(companyId)) {
+        user.companyId = companyId;
+        setCurrentUser((prev) => (prev ? { ...prev, companyId } : prev));
+        persistAuthCache(true, { ...user, companyId });
+      }
+    }
+
+    if (!isValidUuid(companyId)) {
+      if (!isSilent) setIsDataLoading(false);
+      return;
     }
 
     const cacheKey = `facturo:v1:${companyId}`;
-    let localInvoices: Invoice[] = [];
     try {
       const savedInvoices = localStorage.getItem(`${cacheKey}:invoices`);
       if (savedInvoices) {
         const parsed = JSON.parse(savedInvoices);
-        localInvoices = Array.isArray(parsed) ? parsed.filter((i: Invoice) => !isFictitiousId(i.id)) : [];
-        setInvoices(localInvoices);
+        setInvoices(Array.isArray(parsed) ? parsed.filter((i: Invoice) => !isFictitiousId(i.id)) : []);
       } else {
         setInvoices([]);
       }
@@ -613,131 +683,51 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       } else {
         setPayments([]);
       }
-    } catch (e) {}
+    } catch {}
 
-    // Synchronisation depuis /api/sync (ETag + HTTP 304 = 0 octet) avec Réconciliation Inviolable
+    // Synchronisation depuis /api/sync (ETag + HTTP 304 = 0 octet) — Serveur = source de vérité unique
     try {
       const remote = await fetchSupabaseData(companyId, !isSilent);
       if (remote?.notModified) {
-        // ⚡ HTTP 304 Not Modified : données locales déjà parfaitement à jour, 0 octet transféré !
         return;
       }
       if (remote) {
-        // Registre persistant des conversions inviolables
-        let convertedMap: Record<string, { number: string }> = {};
-        try {
-          const rawConv = localStorage.getItem('facturo:v1:converted_quotes');
-          if (rawConv) convertedMap = JSON.parse(rawConv);
-        } catch (e) {}
-
-        const localMap = new Map<string, Invoice>();
-        for (const inv of localInvoices) {
-          localMap.set(inv.id, inv);
-        }
-
-        const reconciledInvoices: Invoice[] = remote.invoices.map((remoteInv) => {
-          const localInv = localMap.get(remoteInv.id);
-          const wasConverted = convertedMap[remoteInv.id];
-
-          // RÈGLE D'OR : Si le document a été converti en facture (soit en local, soit dans le registre persistant),
-          // une ancienne version distante (devis DEV-) NE PEUT JAMAIS l'écraser !
-          const localIsFacture = (localInv && (!localInv.documentKind || localInv.documentKind === 'invoice') && !localInv.number.startsWith('DEV-')) || Boolean(wasConverted);
-          const remoteIsDevis = remoteInv.documentKind === 'quote' || remoteInv.number.startsWith('DEV-');
-
-          if (localIsFacture && remoteIsDevis) {
-            const finalNumber = wasConverted?.number || localInv?.number || remoteInv.number.replace('DEV-', 'FAC-');
-            const reconciled: Invoice = {
-              ...(localInv || remoteInv),
-              id: remoteInv.id,
-              number: finalNumber,
-              documentKind: 'invoice',
-              type: 'standard',
-              status: localInv?.status || remoteInv.status || 'sent',
-              notes: localInv?.notes || remoteInv.notes,
-            };
-
-            // Auto-heal Supabase en arrière-plan pour réparer la base distante immédiatement
-            supabaseUpdateInvoice(
-              remoteInv.id,
-              {
-                number: finalNumber,
-                documentKind: 'invoice',
-                type: 'standard',
-                status: reconciled.status,
-                notes: reconciled.notes,
-              },
-              remoteInv.number
-            ).catch((err) => console.warn('[Auto-heal conversion error] :', err));
-
-            return reconciled;
-          }
-
-          return remoteInv;
-        });
-
-        // Conserver les factures créées localement qui ne sont pas encore arrivées sur Supabase
-        for (const localInv of localInvoices) {
-          if (!reconciledInvoices.some((r) => r.id === localInv.id)) {
-            reconciledInvoices.push(localInv);
-            supabaseAddInvoice(localInv, companyId).catch((err) => console.warn('[Auto-heal new invoice error] :', err));
-          }
-        }
-
         setClients(remote.clients);
         setProducts(remote.products);
-        setInvoices(reconciledInvoices);
+        setInvoices(remote.invoices);
         setPayments(remote.payments);
 
-        // Synchronisation en direct du rôle d'équipe et des métadonnées partagées de l'entreprise
+        const nextPatch: Partial<UserProfile> = {};
+
+        // Synchronisation du rôle d'équipe et des métadonnées partagées de l'entreprise
         if (remote.memberRole || remote.companyName || remote.companyMeta) {
           const nextTeamRole: TeamRole = remote.memberRole
             ? normalizeTeamRole(remote.memberRole)
             : (user.teamRole || 'owner');
-          const nextRoleLabel = remote.memberRoleLabel || TEAM_ROLE_LABELS[nextTeamRole];
-          const nextOrg = remote.companyName || remote.companyMeta?.name || user.organization;
-          const metaPatch: Partial<UserProfile> = {
-            teamRole: nextTeamRole,
-            role: nextRoleLabel,
-            isCompanyOwner: remote.isCompanyOwner ?? (nextTeamRole === 'owner'),
-            organization: nextOrg,
-            ...(remote.companyMeta?.country ? { country: remote.companyMeta.country } : {}),
-            ...(remote.companyMeta?.defaultVat !== undefined ? { defaultVatRate: remote.companyMeta.defaultVat } : {}),
-            ...(remote.companyMeta?.ifu ? { ifu: remote.companyMeta.ifu } : {}),
-            ...(remote.companyMeta?.rccm ? { rccm: remote.companyMeta.rccm } : {}),
-            ...(remote.companyMeta?.address ? { address: remote.companyMeta.address } : {}),
-            ...(remote.companyMeta?.momoNumber ? { momoNumber: remote.companyMeta.momoNumber } : {}),
-          };
-          Object.assign(user, metaPatch);
-          setCurrentUser((prev) => (prev ? { ...prev, ...metaPatch } : prev));
-          try {
-            const currentAuth = localStorage.getItem('facturo:v1:auth');
-            if (currentAuth) {
-              const parsed = JSON.parse(currentAuth);
-              if (parsed?.currentUser) {
-                parsed.currentUser = { ...parsed.currentUser, ...metaPatch };
-                localStorage.setItem('facturo:v1:auth', JSON.stringify(parsed));
-              }
-            }
-          } catch (e) {}
+          nextPatch.teamRole = nextTeamRole;
+          nextPatch.role = remote.memberRoleLabel || TEAM_ROLE_LABELS[nextTeamRole];
+          nextPatch.isCompanyOwner = remote.isCompanyOwner ?? (nextTeamRole === 'owner');
+          nextPatch.organization = remote.companyName || remote.companyMeta?.name || user.organization;
+          if (remote.companyMeta?.country) nextPatch.country = remote.companyMeta.country;
+          if (remote.companyMeta?.defaultVat !== undefined) nextPatch.defaultVatRate = remote.companyMeta.defaultVat;
+          if (remote.companyMeta?.ifu !== undefined) nextPatch.ifu = remote.companyMeta.ifu || undefined;
+          if (remote.companyMeta?.rccm !== undefined) nextPatch.rccm = remote.companyMeta.rccm || undefined;
+          if (remote.companyMeta?.address !== undefined) nextPatch.address = remote.companyMeta.address || undefined;
+          if (remote.companyMeta?.momoNumber !== undefined) nextPatch.momoNumber = remote.companyMeta.momoNumber || undefined;
+          if (remote.companyMeta?.email) nextPatch.companyEmail = remote.companyMeta.email;
         }
 
-        // Synchronisation automatique de l'abonnement SaaS de la société avec gestion stricte de la durée (30j) et expiration
-        const planTier: Record<SubscriptionPlan, number> = { free: 0, pro: 1, business: 2 };
-        const candidatePlan: SubscriptionPlan = remote.subscriptionPlan || user.plan || 'free';
-
-        // Extraction de la date d'expiration
-        let expiryIso: string | undefined = undefined;
+        // Synchronisation stricte de l'abonnement SaaS : le plan provient UNIQUEMENT du serveur
+        const remotePlan: SubscriptionPlan = remote.subscriptionPlan || 'free';
+        let expiryIso: string | undefined;
         if (remote.subscriptionStatus && remote.subscriptionStatus.includes('expires:')) {
           expiryIso = remote.subscriptionStatus.split('expires:')[1];
-        } else if (user.subscriptionExpiresAt) {
-          expiryIso = user.subscriptionExpiresAt;
-        } else if (remote.subscriptionUpdatedAt) {
+        } else if (remote.subscriptionUpdatedAt && remotePlan !== 'free') {
           expiryIso = new Date(new Date(remote.subscriptionUpdatedAt).getTime() + 30 * 24 * 60 * 60 * 1000).toISOString();
         }
 
-        // Vérification de la validité temporelle
         let isExpired = false;
-        if (candidatePlan !== 'free' && expiryIso) {
+        if (remotePlan !== 'free' && expiryIso) {
           const expiryTime = new Date(expiryIso).getTime();
           if (!isNaN(expiryTime) && expiryTime <= Date.now()) {
             isExpired = true;
@@ -747,55 +737,27 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           isExpired = true;
         }
 
-        if (isExpired) {
-          // L'abonnement a expiré : bascule automatique inviolable sur le Plan Gratuit
-          console.log(`[InvoiceContext] Abonnement expiré pour l'entreprise ${companyId} : bascule automatique sur le Plan Gratuit.`);
-          user.plan = 'free';
-          user.subscriptionStatus = 'expired';
-          user.subscriptionExpiresAt = expiryIso;
-          setCurrentUser((prev) => (prev ? { ...prev, plan: 'free', subscriptionStatus: 'expired', subscriptionExpiresAt: expiryIso } : prev));
-          saveUserToRegistry(user);
-          try {
-            const currentAuth = localStorage.getItem('facturo:v1:auth');
-            if (currentAuth) {
-              const parsed = JSON.parse(currentAuth);
-              parsed.currentUser = { ...parsed.currentUser, plan: 'free', subscriptionStatus: 'expired', subscriptionExpiresAt: expiryIso };
-              localStorage.setItem('facturo:v1:auth', JSON.stringify(parsed));
-            }
-          } catch (e) {}
-          if (companyId) {
-            supabaseUpdateCompanySubscription(companyId, 'free', 0).catch(() => {});
-          }
-        } else {
-          // L'abonnement est actif
-          const localTier = planTier[user.plan || 'free'] ?? 0;
-          const remoteTier = planTier[remote.subscriptionPlan || 'free'] ?? 0;
-
-          if (remote.subscriptionPlan && remoteTier >= localTier) {
-            user.plan = remote.subscriptionPlan;
-            user.subscriptionStatus = 'active';
-            user.subscriptionExpiresAt = expiryIso;
-            setCurrentUser((prev) => (prev ? { ...prev, plan: remote.subscriptionPlan, subscriptionStatus: 'active', subscriptionExpiresAt: expiryIso } : prev));
-            saveUserToRegistry(user);
-            try {
-              const currentAuth = localStorage.getItem('facturo:v1:auth');
-              if (currentAuth) {
-                const parsed = JSON.parse(currentAuth);
-                parsed.currentUser = { ...parsed.currentUser, plan: remote.subscriptionPlan, subscriptionStatus: 'active', subscriptionExpiresAt: expiryIso };
-                localStorage.setItem('facturo:v1:auth', JSON.stringify(parsed));
-              }
-            } catch (e) {}
-          } else if (localTier > remoteTier && companyId) {
-            supabaseUpdateCompanySubscription(companyId, user.plan as SubscriptionPlan).catch(() => {});
-          }
+        const effectivePlan: SubscriptionPlan = isExpired ? 'free' : remotePlan;
+        nextPatch.plan = effectivePlan;
+        nextPatch.subscriptionStatus = isExpired ? 'expired' : (effectivePlan !== 'free' ? 'active' : 'free');
+        nextPatch.subscriptionExpiresAt = expiryIso;
+        if (remote.subscriptionUpdatedAt) {
+          nextPatch.subscriptionUpdatedAt = remote.subscriptionUpdatedAt;
         }
+
+        Object.assign(user, nextPatch);
+        setCurrentUser((prev) => {
+          const merged = prev ? sanitizeUserForCache({ ...prev, ...nextPatch }) : prev;
+          if (merged) persistAuthCache(true, merged);
+          return merged;
+        });
 
         try {
           localStorage.setItem(`${cacheKey}:clients`, JSON.stringify(remote.clients));
           localStorage.setItem(`${cacheKey}:products`, JSON.stringify(remote.products));
-          localStorage.setItem(`${cacheKey}:invoices`, JSON.stringify(reconciledInvoices));
+          localStorage.setItem(`${cacheKey}:invoices`, JSON.stringify(remote.invoices));
           localStorage.setItem(`${cacheKey}:payments`, JSON.stringify(remote.payments));
-        } catch (e) {}
+        } catch {}
       }
     } catch (e) {
       console.warn('[loadUserData] Erreur de synchronisation Supabase :', e);
@@ -804,127 +766,108 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
-  // Initialisation au montage : vérification de session stricte
+  /**
+   * Synchronise la session Supabase Auth active vers le contexte React (ex: après verifyOtp / confirm-email)
+   */
+  const syncSessionFromSupabase = useCallback(async (): Promise<UserProfile | null> => {
+    try {
+      const supabase = createClient();
+      const { data } = await supabase.auth.getSession();
+      if (!data?.session?.user) return null;
+
+      const userProfile = await hydrateSupabaseUser(data.session.user);
+      if (!userProfile) return null;
+
+      setCurrentUser(userProfile);
+      setIsAuthenticated(true);
+      setPendingVerificationUser(null);
+      try {
+        localStorage.removeItem('facturo:v1:is_logged_out');
+        localStorage.removeItem('facturo:v1:pending_verification');
+        localStorage.removeItem('facturo:v1:users_registry');
+      } catch {}
+      persistAuthCache(true, userProfile);
+      loadUserData(userProfile).catch((err) => console.warn('[syncSessionFromSupabase loadUserData] :', err));
+      return userProfile;
+    } catch {
+      return null;
+    }
+  }, [hydrateSupabaseUser]);
+
+  // Initialisation au montage : vérification stricte via Supabase Auth (authLoading démarre à true)
   useEffect(() => {
+    let active = true;
+
     const initAuth = async () => {
       try {
-        const isLoggedOutFlag = typeof window !== 'undefined' && localStorage.getItem('facturo:v1:is_logged_out') === 'true';
-        const isPublicPath = typeof window !== 'undefined' && (
-          window.location.pathname === '/login' ||
-          window.location.pathname === '/register' ||
-          window.location.pathname.startsWith('/invite') ||
-          window.location.pathname === '/verify-email' ||
-          window.location.pathname === '/confirm-email'
-        );
+        // Purge systématique de l'ancien registre local non sécurisé
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.removeItem('facturo:v1:users_registry');
+            const rawAuth = localStorage.getItem('facturo:v1:auth');
+            if (rawAuth && rawAuth.includes('"password"')) {
+              const parsed = JSON.parse(rawAuth);
+              if (parsed?.currentUser) {
+                persistAuthCache(Boolean(parsed.isAuthenticated), parsed.currentUser);
+              }
+            }
+          } catch {}
+        }
+
+        const isLoggedOutFlag =
+          typeof window !== 'undefined' && localStorage.getItem('facturo:v1:is_logged_out') === 'true';
 
         if (isLoggedOutFlag) {
+          if (!active) return;
           setCurrentUser(null);
           setIsAuthenticated(false);
           setInvoices([]);
           setClients([]);
           setProducts([]);
           setPayments([]);
-          setAuthLoading(false);
           setIsDataLoading(false);
           return;
         }
 
-        const savedPending = typeof window !== 'undefined' ? localStorage.getItem('facturo:v1:pending_verification') : null;
-        if (savedPending) {
-          setPendingVerificationUser(JSON.parse(savedPending));
+        const savedPending =
+          typeof window !== 'undefined' ? localStorage.getItem('facturo:v1:pending_verification') : null;
+        if (savedPending && active) {
+          try {
+            setPendingVerificationUser(JSON.parse(savedPending));
+          } catch {}
         }
 
-        const savedAuth = typeof window !== 'undefined' ? localStorage.getItem('facturo:v1:auth') : null;
-        if (savedAuth) {
-          const parsed = JSON.parse(savedAuth);
-          if (parsed && parsed.isAuthenticated === false) {
-            setCurrentUser(null);
-            setIsAuthenticated(false);
-            setInvoices([]);
-            setClients([]);
-            setProducts([]);
-            setPayments([]);
-            setAuthLoading(false);
-            return;
-          }
-          if (parsed?.isAuthenticated && parsed?.currentUser && parsed?.currentUser?.emailVerified) {
-            setCurrentUser(parsed.currentUser);
-            setIsAuthenticated(true);
-            setAuthLoading(false);
-            // Charger les données en arrière-plan sans bloquer l'affichage de l'écran
-            loadUserData(parsed.currentUser).catch((err) => console.warn('[loadUserData background] :', err));
-            return;
-          }
-        }
-
-        // Sur les pages publiques (/login, /register), ne JAMAIS auto-reconnecter via session Supabase
-        if (isPublicPath) {
-          setCurrentUser(null);
-          setIsAuthenticated(false);
-          setAuthLoading(false);
-          setIsDataLoading(false);
-          return;
-        }
-
-        // Vérification de la session Supabase active avec timeout de sécurité (max 2.5s)
+        // Vérification obligatoire auprès de Supabase Auth (source de vérité unique, y compris sur 2e appareil)
         try {
           const supabase = createClient();
           const sessionPromise = supabase.auth.getSession();
           const timeoutPromise = new Promise<{ data: { session: null } }>((resolve) =>
-            setTimeout(() => resolve({ data: { session: null } }), 2500)
+            setTimeout(() => resolve({ data: { session: null } }), 5000)
           );
           const { data } = await Promise.race([sessionPromise, timeoutPromise]);
+
           if (data?.session?.user) {
-            const sbUser = data.session.user;
-            const meta = (sbUser.user_metadata || {}) as Record<string, any>;
-            const isVerified = Boolean(sbUser.confirmed_at || sbUser.email_confirmed_at || meta.email_verified);
-            if (isVerified) {
-              const fullName = `${meta.firstName || ''} ${meta.lastName || ''}`.trim() || meta.organization || sbUser.email?.split('@')[0] || 'Utilisateur';
-              const access = await fetchMyCompanyAccess();
-              const userCountry = access?.companyMeta?.country || meta.country || 'Bénin';
-              const userVat = access?.companyMeta?.defaultVat !== undefined
-                ? access.companyMeta.defaultVat
-                : (meta.defaultVatRate !== undefined ? meta.defaultVatRate : getCountryStandardVatRate(userCountry));
-              const companyId = (access?.found && access.companyId)
-                ? access.companyId
-                : await getOrCreateUserCompany(sbUser.id, meta.organization, sbUser.email, userCountry, userVat);
-              const resolvedRole: TeamRole = access?.role ? normalizeTeamRole(access.role) : 'owner';
-              const userProfile: UserProfile = {
-                id: sbUser.id,
-                companyId,
-                name: fullName,
-                firstName: meta.firstName || fullName,
-                lastName: meta.lastName || '',
-                email: sbUser.email || '',
-                organization: access?.companyName || meta.organization || 'Mon Entreprise',
-                country: userCountry,
-                defaultVatRate: userVat,
-                role: access?.roleLabel || TEAM_ROLE_LABELS[resolvedRole],
-                teamRole: resolvedRole,
-                isCompanyOwner: access?.isOwner ?? (resolvedRole === 'owner'),
-                plan: access?.plan || 'free',
-                ifu: access?.companyMeta?.ifu || undefined,
-                rccm: access?.companyMeta?.rccm || undefined,
-                address: access?.companyMeta?.address || undefined,
-                momoNumber: access?.companyMeta?.momoNumber || undefined,
-                avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(fullName)}&background=2563eb&color=fff&size=160&bold=true`,
-                emailVerified: true,
-              };
+            const userProfile = await hydrateSupabaseUser(data.session.user);
+            if (userProfile && active) {
               setCurrentUser(userProfile);
               setIsAuthenticated(true);
               try {
-                localStorage.setItem('facturo:v1:auth', JSON.stringify({ isAuthenticated: true, currentUser: userProfile }));
                 localStorage.removeItem('facturo:v1:is_logged_out');
-              } catch (e) {}
-              saveUserToRegistry(userProfile);
+                localStorage.removeItem('facturo:v1:pending_verification');
+              } catch {}
+              persistAuthCache(true, userProfile);
               setAuthLoading(false);
               loadUserData(userProfile).catch((err) => console.warn('[loadUserData background] :', err));
               return;
             }
           }
-        } catch (e) {}
+        } catch (e) {
+          console.warn('[initAuth] Supabase getSession error :', e);
+        }
 
-        // Par défaut : non authentifié, aucune donnée en mémoire
+        // Aucune session Supabase valide : nettoyer le cache local et rester déconnecté
+        if (!active) return;
+        persistAuthCache(false, null);
         setCurrentUser(null);
         setIsAuthenticated(false);
         setInvoices([]);
@@ -934,14 +877,51 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setIsDataLoading(false);
       } catch (e) {
         console.warn('[initAuth] Erreur :', e);
-        setIsDataLoading(false);
+        if (active) setIsDataLoading(false);
       } finally {
-        setAuthLoading(false);
+        if (active) setAuthLoading(false);
       }
     };
 
     initAuth();
-  }, []);
+
+    // Écoute des changements d'état Supabase Auth (déconnexion ou confirmation OTP/lien)
+    const supabase = createClient();
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      if (event === 'SIGNED_OUT') {
+        setCurrentUser(null);
+        setIsAuthenticated(false);
+        setInvoices([]);
+        setClients([]);
+        setProducts([]);
+        setPayments([]);
+        persistAuthCache(false, null);
+      } else if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.user) {
+        const loggedOut = typeof window !== 'undefined' && localStorage.getItem('facturo:v1:is_logged_out') === 'true';
+        if (loggedOut) return;
+        hydrateSupabaseUser(session.user)
+          .then((profile) => {
+            if (!active || !profile) return;
+            setCurrentUser((prev) => {
+              if (prev?.id === profile.id && prev?.companyId === profile.companyId) return prev;
+              persistAuthCache(true, profile);
+              loadUserData(profile).catch(() => {});
+              return profile;
+            });
+            setIsAuthenticated(true);
+          })
+          .catch(() => {});
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [hydrateSupabaseUser]);
 
   // Synchronisation inter-onglets : si un onglet se déconnecte, tous les onglets se déconnectent instantanément
   useEffect(() => {
@@ -1069,8 +1049,8 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   /**
-   * Connexion sécurisée par EMAIL ou NUMÉRO DE TÉLÉPHONE.
-   * L'utilisateur DOIT obligatoirement avoir un compte valide et un mot de passe correct.
+   * Connexion sécurisée 100 % Supabase Auth (EMAIL ou NUMÉRO DE TÉLÉPHONE).
+   * Aucune validation locale sur localStorage : le serveur Supabase Auth est seul juge.
    */
   const login = async (
     emailOrPhone?: string,
@@ -1089,136 +1069,91 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const isPhone = isPhoneIdentifier(rawInput);
     const cleanEmail = rawInput.toLowerCase();
 
-    // 1. Recherche dans le registre persistant (recherche universelle Email & Téléphone)
-    const regUser = findUserInRegistry(rawInput);
-
-    if (regUser) {
-      if (regUser.password && regUser.password !== password) {
-        return {
-          success: false,
-          error: 'Mot de passe incorrect. Veuillez vérifier votre saisie.',
-        };
-      }
-
-      // Si l'utilisateur est inscrit par téléphone, il est activé directement
-      const isPhoneUser = Boolean(regUser.phone && (regUser.authMethod === 'phone' || isPhone));
-      if (!regUser.emailVerified && !isPhoneUser) {
-        return {
-          success: false,
-          error: "Votre adresse email n'a pas encore été validée. Veuillez cliquer sur le lien de confirmation reçu.",
-          requiresEmailVerification: true,
-        };
-      }
-
-      const lookupEmail = regUser.email || (regUser.phone ? getPhoneAuthEmail(regUser.phone) : cleanEmail);
-      const companyId = regUser.companyId || await getOrCreateUserCompany(regUser.id, regUser.organization, lookupEmail);
-      const validUser: UserProfile = {
-        ...regUser,
-        companyId,
-        emailVerified: true,
-      };
-
-      setCurrentUser(validUser);
-      setIsAuthenticated(true);
-      setPendingVerificationUser(null);
-      saveUserToRegistry(validUser);
-      await loadUserData(validUser);
-
-      try {
-        localStorage.removeItem('facturo:v1:is_logged_out');
-        localStorage.removeItem('facturo:v1:pending_verification');
-        localStorage.setItem('facturo:v1:auth', JSON.stringify({ isAuthenticated: true, currentUser: validUser }));
-        localStorage.removeItem('facturo:v1:last_email');
-        localStorage.removeItem('facturo:v1:last_registered_email');
-      } catch (e) {}
-
-      return { success: true, user: validUser };
-    }
-
-    // 2. Si pas encore en cache local, tentative Supabase Auth
     try {
       const supabase = createClient();
-      const authEmail = isPhone ? getPhoneAuthEmail(rawInput) : cleanEmail;
-      const { data: authData, error: sbError } = await supabase.auth.signInWithPassword({
-        email: authEmail,
-        password: password,
-      });
+      const candidateEmails: string[] = isPhone
+        ? Array.from(
+            new Set([
+              getPhoneAuthEmail(normalizePhone(rawInput)),
+              getPhoneAuthEmail(rawInput),
+            ])
+          )
+        : [cleanEmail];
+
+      let authData: any = null;
+      let sbError: any = null;
+
+      for (const authEmail of candidateEmails) {
+        const res = await supabase.auth.signInWithPassword({
+          email: authEmail,
+          password,
+        });
+        if (!res.error && res.data?.user) {
+          authData = res.data;
+          sbError = null;
+          break;
+        }
+        sbError = res.error;
+        if (sbError?.message?.toLowerCase().includes('email not confirmed')) {
+          break;
+        }
+      }
 
       if (!sbError && authData?.user) {
         const sbUser = authData.user;
         const isVerified = Boolean(
           sbUser.confirmed_at ||
           sbUser.email_confirmed_at ||
-          (sbUser.user_metadata as any)?.email_verified ||
           isPhone
         );
 
         if (!isVerified) {
+          await supabase.auth.signOut().catch(() => {});
           return {
             success: false,
-            error: "Votre adresse email n'a pas encore été confirmée. Veuillez vérifier votre boîte mail et valider le lien reçu.",
+            error: "Votre adresse email n'a pas encore été confirmée. Veuillez vérifier votre boîte mail et valider le code ou le lien reçu.",
             requiresEmailVerification: true,
           };
         }
 
-        const meta = (sbUser.user_metadata || {}) as Record<string, any>;
-        const fullName = `${meta.firstName || ''} ${meta.lastName || ''}`.trim() || meta.organization || (isPhone ? rawInput : cleanEmail.split('@')[0]);
-        const access = await fetchMyCompanyAccess();
-        const companyId = (access?.found && access.companyId)
-          ? access.companyId
-          : await getOrCreateUserCompany(sbUser.id, meta.organization, authEmail);
-        const resolvedRole: TeamRole = access?.role ? normalizeTeamRole(access.role) : 'owner';
-
-        const profile: UserProfile = {
-          id: sbUser.id,
-          companyId,
-          name: fullName,
-          firstName: meta.firstName || fullName,
-          lastName: meta.lastName || '',
-          email: meta.email || (isPhone ? '' : cleanEmail),
-          phone: meta.phone || (isPhone ? rawInput : undefined),
-          authMethod: isPhone ? 'phone' : 'email',
-          organization: access?.companyName || meta.organization || 'Mon Entreprise',
-          country: access?.companyMeta?.country || meta.country || 'Bénin',
-          defaultVatRate: access?.companyMeta?.defaultVat ?? meta.defaultVatRate ?? 18,
-          role: access?.roleLabel || TEAM_ROLE_LABELS[resolvedRole],
-          teamRole: resolvedRole,
-          isCompanyOwner: access?.isOwner ?? (resolvedRole === 'owner'),
-          plan: access?.plan || 'free',
-          ifu: access?.companyMeta?.ifu || undefined,
-          rccm: access?.companyMeta?.rccm || undefined,
-          address: access?.companyMeta?.address || undefined,
-          momoNumber: access?.companyMeta?.momoNumber || undefined,
-          avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(fullName)}&background=2563eb&color=fff&size=160&bold=true`,
-          emailVerified: true,
-        };
-
-        setCurrentUser(profile);
-        setIsAuthenticated(true);
-        setPendingVerificationUser(null);
-        saveUserToRegistry(profile);
-        await loadUserData(profile);
+        const profile = await hydrateSupabaseUser(sbUser);
+        if (!profile) {
+          return {
+            success: false,
+            error: "Impossible de charger votre profil utilisateur. Veuillez réessayer.",
+          };
+        }
 
         try {
           localStorage.removeItem('facturo:v1:is_logged_out');
           localStorage.removeItem('facturo:v1:pending_verification');
-          localStorage.setItem('facturo:v1:auth', JSON.stringify({ isAuthenticated: true, currentUser: profile }));
+          localStorage.removeItem('facturo:v1:users_registry');
           localStorage.removeItem('facturo:v1:last_email');
           localStorage.removeItem('facturo:v1:last_registered_email');
-        } catch (e) {}
+        } catch {}
+
+        setCurrentUser(profile);
+        setIsAuthenticated(true);
+        setPendingVerificationUser(null);
+        persistAuthCache(true, profile);
+        await loadUserData(profile);
 
         return { success: true, user: profile };
       }
 
-      if (sbError && sbError.message.toLowerCase().includes('email not confirmed')) {
+      if (sbError && sbError.message?.toLowerCase().includes('email not confirmed')) {
         return {
           success: false,
-          error: "Votre adresse email n'a pas encore été confirmée. Veuillez valider le lien reçu dans votre messagerie.",
+          error: "Votre adresse email n'a pas encore été confirmée. Veuillez valider le lien ou le code reçu dans votre messagerie.",
           requiresEmailVerification: true,
         };
       }
     } catch (e) {
       console.warn('[login] Supabase auth attempt catch:', e);
+      return {
+        success: false,
+        error: 'Erreur réseau lors de la connexion. Vérifiez votre connexion internet et réessayez.',
+      };
     }
 
     return {
@@ -1244,15 +1179,20 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const rawPhone = (userData.phone || '').trim();
     const rawEmail = (userData.email || '').trim().toLowerCase();
     const organization = userData.organization.trim();
+    const password = (userData.password || '').trim();
     const country = userData.country ? findUemoaCountry(userData.country).name : 'Bénin';
     const defaultVatRate = getCountryStandardVatRate(country);
-    const fullName = `${firstName} ${lastName}`.trim();
-    const token = Math.random().toString(36).substring(2, 12) + Math.random().toString(36).substring(2, 12);
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
+
+    if (!password || password.length < 6) {
+      return {
+        success: false,
+        requiresEmailVerification: false,
+        error: 'Veuillez définir un mot de passe d’au moins 6 caractères.',
+      };
+    }
 
     const isPhoneSignup = userData.authMethod === 'phone' || (Boolean(rawPhone) && !rawEmail);
     const phone = rawPhone ? normalizePhone(rawPhone) : '';
-    const email = rawEmail || (phone ? getPhoneAuthEmail(phone) : '');
 
     // Pré-enregistrer les paramètres avec le pays et son taux de TVA officiel
     try {
@@ -1267,334 +1207,271 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           companyName: organization,
         })
       );
-    } catch (e) {}
+      localStorage.removeItem('facturo:v1:users_registry');
+      localStorage.removeItem('facturo:v1:last_registered_email');
+      localStorage.removeItem('facturo:v1:last_email');
+    } catch {}
 
-    // A. CAS 1 : INSCRIPTION PAR NUMÉRO DE TÉLÉPHONE (Activation Immédiate !)
+    const supabase = createClient();
+
+    // A. CAS 1 : INSCRIPTION PAR NUMÉRO DE TÉLÉPHONE
+    // Toujours créer le compte Supabase sous phone_<digits>@phone.omegafacture.site
+    // et sauvegarder l'email optionnel dans user_metadata.contact_email (reconnexion fiable sur 2e appareil).
     if (isPhoneSignup && phone) {
-      const userProfile: UserProfile = {
-        id: crypto.randomUUID(),
-        companyId: 'c' + crypto.randomUUID().slice(1),
-        name: fullName || firstName,
-        firstName,
-        lastName,
-        email: email || getPhoneAuthEmail(phone),
-        phone,
-        authMethod: 'phone',
-        organization,
-        country,
-        defaultVatRate,
-        password: userData.password,
-        role: 'Administrateur / Gérant',
-        avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(fullName || firstName)}&background=2563eb&color=fff&size=160&bold=true`,
-        emailVerified: true,
-        plan: 'free',
-      };
+      const phoneAuthEmail = getPhoneAuthEmail(phone);
 
-      saveUserToRegistry(userProfile);
-
-      // Inscription Supabase en tâche de fond
       try {
-        const supabase = createClient();
-        await supabase.auth.signUp({
-          email: userProfile.email,
-          password: userData.password || 'SecurePassword2026!',
+        const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
+          email: phoneAuthEmail,
+          password,
           options: {
             data: {
               firstName,
               lastName,
               phone,
+              contact_email: rawEmail || undefined,
               organization,
               country,
               defaultVatRate,
               authMethod: 'phone',
-              email_verified: true,
             },
           },
         });
-      } catch (err) {
+
+        if (signUpError) {
+          const msg = signUpError.message?.toLowerCase() || '';
+          return {
+            success: false,
+            requiresEmailVerification: false,
+            error: msg.includes('already registered')
+              ? 'Un compte existe déjà avec ce numéro de téléphone. Veuillez vous connecter.'
+              : signUpError.message || "Erreur lors de la création du compte.",
+          };
+        }
+
+        if (signUpData?.user && Array.isArray(signUpData.user.identities) && signUpData.user.identities.length === 0) {
+          return {
+            success: false,
+            requiresEmailVerification: false,
+            error: 'Un compte existe déjà avec ce numéro de téléphone. Veuillez vous connecter.',
+          };
+        }
+
+        let activeUser = signUpData?.session?.user || null;
+        if (!activeUser) {
+          const signInRes = await supabase.auth.signInWithPassword({
+            email: phoneAuthEmail,
+            password,
+          });
+          if (!signInRes.error && signInRes.data?.user) {
+            activeUser = signInRes.data.user;
+          } else {
+            return {
+              success: false,
+              requiresEmailVerification: false,
+              error:
+                signInRes.error?.message ||
+                "Le compte a été créé mais la session n'a pas pu être ouverte. Veuillez vous connecter.",
+            };
+          }
+        }
+
+        const profile = await hydrateSupabaseUser(activeUser);
+        if (!profile) {
+          return {
+            success: false,
+            requiresEmailVerification: false,
+            error: "Impossible d'initialiser votre profil. Veuillez vous connecter.",
+          };
+        }
+
+        try {
+          localStorage.removeItem('facturo:v1:is_logged_out');
+          localStorage.removeItem('facturo:v1:pending_verification');
+        } catch {}
+
+        setCurrentUser(profile);
+        setIsAuthenticated(true);
+        setPendingVerificationUser(null);
+        persistAuthCache(true, profile);
+        await loadUserData(profile);
+
+        return {
+          success: true,
+          requiresEmailVerification: false,
+          phone,
+          user: profile,
+        };
+      } catch (err: any) {
         console.warn('[Supabase Auth signUp phone] :', err);
+        return {
+          success: false,
+          requiresEmailVerification: false,
+          error: err?.message || "Erreur réseau lors de l'inscription par téléphone.",
+        };
       }
+    }
 
-      // Connexion immédiate du nouvel utilisateur
-      setCurrentUser(userProfile);
-      setIsAuthenticated(true);
-      setPendingVerificationUser(null);
-      await loadUserData(userProfile);
-
-      try {
-        localStorage.removeItem('facturo:v1:is_logged_out');
-        localStorage.removeItem('facturo:v1:pending_verification');
-        localStorage.setItem('facturo:v1:auth', JSON.stringify({ isAuthenticated: true, currentUser: userProfile }));
-        localStorage.removeItem('facturo:v1:last_registered_email');
-        localStorage.removeItem('facturo:v1:last_email');
-      } catch (e) {}
-
+    // B. CAS 2 : INSCRIPTION PAR EMAIL (100 % Supabase Auth)
+    if (!rawEmail || !rawEmail.includes('@')) {
       return {
-        success: true,
+        success: false,
         requiresEmailVerification: false,
-        phone,
-        user: userProfile,
+        error: 'Veuillez renseigner une adresse email valide.',
       };
     }
 
-    // B. CAS 2 : INSCRIPTION PAR EMAIL (Avec envoi sécurisé du code d'activation)
-    const pending: PendingVerificationUser = {
-      firstName,
-      lastName,
-      email,
-      phone,
-      authMethod: 'email',
-      organization,
-      country,
-      defaultVatRate,
-      token,
-      code,
-      sentAt: new Date().toISOString(),
-    };
-
-    setPendingVerificationUser(pending);
-    try {
-      localStorage.setItem('facturo:v1:pending_verification', JSON.stringify(pending));
-    } catch (e) {}
-
-    // Enregistrer le profil dans le registre persistant
-    const userProfile: UserProfile = {
-      id: crypto.randomUUID(),
-      companyId: 'c' + crypto.randomUUID().slice(1),
-      name: fullName || firstName,
-      firstName,
-      lastName,
-      email,
-      phone,
-      authMethod: 'email',
-      organization,
-      country,
-      defaultVatRate,
-      password: userData.password,
-      role: 'Administrateur / Gérant',
-      avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(fullName || firstName)}&background=2563eb&color=fff&size=160&bold=true`,
-      emailVerified: false,
-      plan: 'free',
-    };
-    saveUserToRegistry(userProfile);
-    try {
-      localStorage.removeItem('facturo:v1:last_registered_email');
-      localStorage.removeItem('facturo:v1:last_email');
-    } catch (e) {}
-
-    // 1. Envoi via notre passerelle d'emailing de production (/api/auth/send-verification)
     const defaultOrigin = process.env.NEXT_PUBLIC_APP_URL || 'https://omegafacture.site';
-    const origin = typeof window !== 'undefined' && window.location.origin ? window.location.origin : defaultOrigin;
-    const confirmUrl = `${origin}/confirm-email?token=${token}&email=${encodeURIComponent(email)}`;
-    const networkUrl = process.env.NODE_ENV === 'development' ? `http://192.168.100.25:3000/confirm-email?token=${token}&email=${encodeURIComponent(email)}` : undefined;
+    const origin =
+      typeof window !== 'undefined' && window.location.origin ? window.location.origin : defaultOrigin;
+    const confirmRedirectUrl = `${origin}/auth/confirm`;
 
     try {
-      const res = await fetch('/api/auth/send-verification', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email,
-          firstName,
-          lastName,
-          organization,
-          token,
-          code,
-          confirmUrl,
-          networkUrl,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (data?.code) {
-        pending.code = data.code;
-        setPendingVerificationUser({ ...pending });
-        try {
-          localStorage.setItem('facturo:v1:pending_verification', JSON.stringify(pending));
-        } catch (e) {}
-      }
-    } catch (e) {
-      console.warn('[Send Verification API catch]', e);
-    }
-
-    // 2. Inscription via Supabase Auth
-    try {
-      const supabase = createClient();
-      await supabase.auth.signUp({
-        email,
-        password: userData.password || 'SecurePassword2026!',
+      const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
+        email: rawEmail,
+        password,
         options: {
           data: {
             firstName,
             lastName,
+            phone: phone || undefined,
             organization,
             country,
             defaultVatRate,
+            authMethod: 'email',
           },
-          emailRedirectTo: confirmUrl,
+          emailRedirectTo: confirmRedirectUrl,
         },
       });
-    } catch (err) {
-      console.warn('[Supabase Auth signUp] Info / fallback :', err);
-    }
 
-    // L'utilisateur reste en attente tant qu'il n'a pas validé
-    setCurrentUser(null);
-    setIsAuthenticated(false);
-    try {
-      localStorage.setItem('facturo:v1:auth', JSON.stringify({ isAuthenticated: false, currentUser: null }));
-    } catch (e) {}
-
-    return {
-      success: true,
-      requiresEmailVerification: true,
-      email,
-      token,
-      code: pending.code || code,
-    };
-  };
-
-  const confirmEmailVerification = (tokenOrEmail: string) => {
-    let pending = pendingVerificationUser;
-    if (!pending) {
-      try {
-        const saved = localStorage.getItem('facturo:v1:pending_verification');
-        if (saved) pending = JSON.parse(saved);
-      } catch (e) {}
-    }
-
-    const rawInput = (tokenOrEmail || '').trim();
-    const cleanInput = rawInput.toLowerCase();
-
-    // Priorité à l'email réel de l'inscription
-    const targetEmail = cleanInput.includes('@')
-      ? cleanInput
-      : (pending?.email ? pending.email.toLowerCase().trim() : '');
-
-    const existing = (targetEmail ? findUserInRegistry(targetEmail) : undefined) ||
-      findUserInRegistry(cleanInput) ||
-      (pending?.email ? findUserInRegistry(pending.email) : undefined);
-
-    const firstName = pending?.firstName || existing?.firstName || (targetEmail.includes('@') ? targetEmail.split('@')[0] : 'Utilisateur');
-    const lastName = pending?.lastName || existing?.lastName || '';
-    const email = targetEmail || existing?.email || (cleanInput.includes('@') ? cleanInput : 'utilisateur@omegafacture.site');
-    const phone = pending?.phone || existing?.phone;
-    const organization = pending?.organization || existing?.organization || 'Mon Entreprise';
-    const country = pending?.country || existing?.country || 'Bénin';
-    const defaultVatRate = pending?.defaultVatRate !== undefined
-      ? pending.defaultVatRate
-      : (existing?.defaultVatRate !== undefined ? existing.defaultVatRate : getCountryStandardVatRate(country));
-    const fullName = `${firstName} ${lastName}`.trim() || firstName;
-
-    const avatar = existing?.avatar || (pending?.firstName
-      ? `https://ui-avatars.com/api/?name=${encodeURIComponent(fullName || firstName)}&background=2563eb&color=fff&size=160&bold=true`
-      : `https://ui-avatars.com/api/?name=${encodeURIComponent(fullName || 'Utilisateur')}&background=2563eb&color=fff&size=160&bold=true`);
-
-    const verifiedUser: UserProfile = {
-      id: existing?.id || crypto.randomUUID(),
-      companyId: existing?.companyId || ('c' + crypto.randomUUID().slice(1)),
-      name: fullName,
-      firstName,
-      lastName,
-      email,
-      phone,
-      authMethod: pending?.authMethod || existing?.authMethod || (phone ? 'phone' : 'email'),
-      organization,
-      country,
-      defaultVatRate,
-      avatar,
-      role: existing?.role || 'Administrateur / Gérant',
-      emailVerified: true,
-      plan: existing?.plan || 'free',
-    };
-
-    saveUserToRegistry(verifiedUser);
-    setCurrentUser(verifiedUser);
-    setIsAuthenticated(true);
-    setPendingVerificationUser(null);
-    loadUserData(verifiedUser).catch((err) => console.warn('[loadUserData confirm error] :', err));
-
-    try {
-      localStorage.setItem('facturo:v1:auth', JSON.stringify({ isAuthenticated: true, currentUser: verifiedUser }));
-      localStorage.removeItem('facturo:v1:is_logged_out');
-      localStorage.removeItem('facturo:v1:last_email');
-      localStorage.removeItem('facturo:v1:last_registered_email');
-      localStorage.removeItem('facturo:v1:pending_verification');
-
-      const stored = localStorage.getItem('facturo:v1:settings');
-      const prev = stored ? JSON.parse(stored) : {};
-      localStorage.setItem(
-        'facturo:v1:settings',
-        JSON.stringify({
-          ...prev,
-          country,
-          defaultVat: defaultVatRate,
-          companyName: organization,
-        })
-      );
-    } catch (e) {}
-
-    return true;
-  };
-
-  const resendVerificationEmail = async (targetEmail?: string) => {
-    const emailToUse = targetEmail || pendingVerificationUser?.email;
-    if (!emailToUse) return false;
-
-    if (pendingVerificationUser) {
-      const updated = { ...pendingVerificationUser, sentAt: new Date().toISOString() };
-      setPendingVerificationUser(updated);
-      try {
-        localStorage.setItem('facturo:v1:pending_verification', JSON.stringify(updated));
-      } catch (e) {}
-    }
-
-    const defaultOrigin = process.env.NEXT_PUBLIC_APP_URL || 'https://omegafacture.site';
-    const origin = typeof window !== 'undefined' && window.location.origin ? window.location.origin : defaultOrigin;
-    const token = pendingVerificationUser?.token || 'resend-token';
-    const confirmUrl = `${origin}/confirm-email?token=${token}&email=${encodeURIComponent(emailToUse)}`;
-
-    // 1. Envoi via passerelle d'emailing (Gmail SMTP)
-    try {
-      const res = await fetch('/api/auth/send-verification', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: emailToUse,
-          firstName: pendingVerificationUser?.firstName || '',
-          lastName: pendingVerificationUser?.lastName || '',
-          organization: pendingVerificationUser?.organization || '',
-          token,
-          code: pendingVerificationUser?.code,
-          confirmUrl,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (data?.code && pendingVerificationUser) {
-        pendingVerificationUser.code = data.code;
-        setPendingVerificationUser({ ...pendingVerificationUser });
-        try {
-          localStorage.setItem('facturo:v1:pending_verification', JSON.stringify(pendingVerificationUser));
-        } catch (e) {}
+      if (signUpError) {
+        const msg = signUpError.message?.toLowerCase() || '';
+        return {
+          success: false,
+          requiresEmailVerification: false,
+          error: msg.includes('already registered')
+            ? 'Un compte existe déjà avec cette adresse email. Veuillez vous connecter.'
+            : signUpError.message || "Erreur lors de la création du compte.",
+        };
       }
-    } catch (e) {
-      console.warn('[Resend API catch]', e);
-    }
 
-    // 2. Tentative Supabase Auth
-    try {
-      const supabase = createClient();
-      await supabase.auth.resend({
-        type: 'signup',
-        email: emailToUse,
-        options: {
-          emailRedirectTo: confirmUrl,
-        },
-      });
-      return true;
-    } catch (e) {
-      console.warn('[Supabase Auth resend] Info :', e);
-      return true;
+      if (signUpData?.user && Array.isArray(signUpData.user.identities) && signUpData.user.identities.length === 0) {
+        return {
+          success: false,
+          requiresEmailVerification: false,
+          error: 'Un compte existe déjà avec cette adresse email. Veuillez vous connecter.',
+        };
+      }
+
+      // Si Supabase a déjà ouvert une session confirmée (ex: confirmation email auto-validée)
+      if (
+        signUpData?.session?.user &&
+        (signUpData.session.user.confirmed_at || signUpData.session.user.email_confirmed_at)
+      ) {
+        const profile = await hydrateSupabaseUser(signUpData.session.user);
+        if (profile) {
+          try {
+            localStorage.removeItem('facturo:v1:is_logged_out');
+            localStorage.removeItem('facturo:v1:pending_verification');
+          } catch {}
+          setCurrentUser(profile);
+          setIsAuthenticated(true);
+          setPendingVerificationUser(null);
+          persistAuthCache(true, profile);
+          await loadUserData(profile);
+          return {
+            success: true,
+            requiresEmailVerification: false,
+            email: rawEmail,
+            user: profile,
+          };
+        }
+      }
+
+      // En attente de confirmation par code OTP ou lien officiel Supabase Auth
+      const pending: PendingVerificationUser = {
+        firstName,
+        lastName,
+        email: rawEmail,
+        phone: phone || undefined,
+        authMethod: 'email',
+        organization,
+        country,
+        defaultVatRate,
+        token: '',
+        sentAt: new Date().toISOString(),
+      };
+
+      setPendingVerificationUser(pending);
+      try {
+        localStorage.setItem('facturo:v1:pending_verification', JSON.stringify(pending));
+      } catch {}
+
+      setCurrentUser(null);
+      setIsAuthenticated(false);
+      persistAuthCache(false, null);
+
+      return {
+        success: true,
+        requiresEmailVerification: true,
+        email: rawEmail,
+      };
+    } catch (err: any) {
+      console.warn('[Supabase Auth signUp email] :', err);
+      return {
+        success: false,
+        requiresEmailVerification: false,
+        error: err?.message || "Erreur réseau lors de l'inscription.",
+      };
     }
   };
+
+  // Désactivé : aucune activation locale sans vérification réelle auprès de Supabase Auth
+  const confirmEmailVerification = useCallback(
+    (_tokenOrEmail: string): boolean => {
+      return Boolean(isAuthenticated && currentUser?.emailVerified);
+    },
+    [isAuthenticated, currentUser?.emailVerified]
+  );
+
+  const resendVerificationEmail = useCallback(
+    async (targetEmail?: string): Promise<boolean> => {
+      const emailToUse = (targetEmail || pendingVerificationUser?.email || '').trim().toLowerCase();
+      if (!emailToUse || !emailToUse.includes('@')) return false;
+
+      const defaultOrigin = process.env.NEXT_PUBLIC_APP_URL || 'https://omegafacture.site';
+      const origin =
+        typeof window !== 'undefined' && window.location.origin ? window.location.origin : defaultOrigin;
+      const confirmRedirectUrl = `${origin}/auth/confirm`;
+
+      try {
+        const supabase = createClient();
+        const { error } = await supabase.auth.resend({
+          type: 'signup',
+          email: emailToUse,
+          options: {
+            emailRedirectTo: confirmRedirectUrl,
+          },
+        });
+        if (error) {
+          console.warn('[Supabase Auth resend] Erreur :', error.message);
+          return false;
+        }
+        if (pendingVerificationUser) {
+          const updated = { ...pendingVerificationUser, sentAt: new Date().toISOString() };
+          setPendingVerificationUser(updated);
+          try {
+            localStorage.setItem('facturo:v1:pending_verification', JSON.stringify(updated));
+          } catch {}
+        }
+        return true;
+      } catch (e) {
+        console.warn('[Supabase Auth resend] Exception :', e);
+        return false;
+      }
+    },
+    [pendingVerificationUser]
+  );
 
   const memberRole: TeamRole = React.useMemo(() => {
     return normalizeTeamRole(currentUser?.teamRole || 'owner');
@@ -1604,34 +1481,66 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return getRolePermissions(memberRole);
   }, [memberRole]);
 
-  const updateUserProfile = (updates: Partial<UserProfile>) => {
+  const updateUserProfile = useCallback((updates: Partial<UserProfile>) => {
     setCurrentUser((prev) => {
       if (!prev) return null;
-      const updated = { ...prev, ...updates };
-      try {
-        localStorage.setItem(
-          'facturo:v1:auth',
-          JSON.stringify({ isAuthenticated: true, currentUser: updated })
-        );
-        saveUserToRegistry(updated);
-      } catch (e) {}
-      if (updated.companyId && getRolePermissions(normalizeTeamRole(updated.teamRole || 'owner')).canEditSettings) {
+
+      // Ne jamais corrompre l'email de connexion Auth lors de la modification des paramètres entreprise
+      const isCompanySettingsUpdate =
+        updates.companyEmail !== undefined ||
+        updates.organization !== undefined ||
+        updates.ifu !== undefined ||
+        updates.rccm !== undefined ||
+        updates.address !== undefined ||
+        updates.momoNumber !== undefined;
+
+      const nextCompanyEmail =
+        updates.companyEmail !== undefined
+          ? updates.companyEmail
+          : isCompanySettingsUpdate && updates.email !== undefined
+          ? updates.email
+          : prev.companyEmail;
+
+      const safeUpdates: Partial<UserProfile> = { ...updates };
+      if (isCompanySettingsUpdate && prev.email) {
+        // Préserver strictement l'email d'authentification Supabase
+        delete safeUpdates.email;
+      }
+      if (nextCompanyEmail !== undefined) {
+        safeUpdates.companyEmail = nextCompanyEmail;
+      }
+
+      const updated = sanitizeUserForCache({ ...prev, ...safeUpdates });
+      persistAuthCache(true, updated);
+
+      if (
+        isValidUuid(updated.companyId) &&
+        getRolePermissions(normalizeTeamRole(updated.teamRole || 'owner')).canEditSettings
+      ) {
         invalidateSyncEtag(updated.companyId);
-        supabaseUpdateCompanyProfile(updated.companyId, updates).catch(() => {});
+        const companyPayload: Record<string, any> = { ...updates };
+        if (updates.companyEmail !== undefined) {
+          companyPayload.email = updates.companyEmail;
+        }
+        supabaseUpdateCompanyProfile(updated.companyId, companyPayload).catch(() => {});
       }
       return updated;
     });
-  };
+  }, []);
 
   const logout = async () => {
-    // 1. IMMÉDIAT & SYNCHRONE : marquer comme déconnecté dans le localStorage
+    // 1. IMMÉDIAT & SYNCHRONE : marquer comme déconnecté et purger tout registre local
     try {
       localStorage.setItem('facturo:v1:is_logged_out', 'true');
-      localStorage.setItem('facturo:v1:auth', JSON.stringify({ isAuthenticated: false, currentUser: null }));
+      persistAuthCache(false, null);
+      localStorage.removeItem('facturo:v1:users_registry');
       localStorage.removeItem('facturo:v1:last_email');
       localStorage.removeItem('facturo:v1:last_registered_email');
       localStorage.removeItem('facturo:v1:pending_verification');
       if (typeof window !== 'undefined') {
+        try {
+          sessionStorage.removeItem('omega:pending_plan');
+        } catch {}
         // Supprimer toutes les clés de session Supabase stockées en localStorage
         Object.keys(localStorage).forEach((key) => {
           if (key.startsWith('sb-') || key.includes('-auth-token') || key.includes('supabase') || key.includes('last_email')) {
@@ -1650,7 +1559,7 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }
         });
       }
-    } catch (e) {}
+    } catch {}
 
     // 2. Réinitialiser les états React en mémoire
     setCurrentUser(null);
@@ -1856,7 +1765,12 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           return updated;
         });
       }
-      upgradePlan('free', 0);
+      setCurrentUser((prev) => {
+        if (!prev || prev.plan === 'free') return prev;
+        const downgraded = sanitizeUserForCache({ ...prev, plan: 'free', subscriptionStatus: 'expired' });
+        persistAuthCache(true, downgraded);
+        return downgraded;
+      });
       return;
     }
 
@@ -1994,55 +1908,60 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [currentUser, updateUserProfile]);
 
   const userPlan: SubscriptionPlan = currentUser?.plan || 'free';
-  const realInvoicesCount = invoices.filter((i) => i.documentKind !== 'quote').length;
+
+  // Quota Plan Gratuit : strictement calculé sur le mois civil en cours (YYYY-MM), hors devis
+  const currentMonthPrefix = getCurrentMonthPeriodId();
+  const realInvoicesCount = React.useMemo(() => {
+    return invoices.filter(
+      (i) =>
+        (!i.documentKind || i.documentKind === 'invoice') &&
+        !i.number.startsWith('DEV-') &&
+        typeof i.issueDate === 'string' &&
+        i.issueDate.startsWith(currentMonthPrefix)
+    ).length;
+  }, [invoices, currentMonthPrefix]);
+
   const canCreateInvoice = userPlan !== 'free' || realInvoicesCount < 5;
 
-  const upgradePlan = async (newPlan: SubscriptionPlan, durationDays: number = 30) => {
-    if (!currentUser) return;
-    const now = new Date();
-    const isFree = newPlan === 'free';
-    const expiresAt = isFree
-      ? now.toISOString()
-      : new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString();
-    const updatedUser: UserProfile = {
-      ...currentUser,
-      plan: newPlan,
-      subscriptionStatus: isFree ? 'expired' : 'active',
-      subscriptionExpiresAt: expiresAt,
-      subscriptionUpdatedAt: now.toISOString(),
-    };
-    setCurrentUser(updatedUser);
-    saveUserToRegistry(updatedUser);
+  // Ouverture automatique de la modale d'upgrade après inscription via /register?plan=pro|business
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!isAuthenticated || !currentUser?.emailVerified) return;
+    if (!window.location.pathname.startsWith('/dashboard')) return;
+    if (userPlan !== 'free') {
+      try {
+        sessionStorage.removeItem('omega:pending_plan');
+      } catch {}
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const urlPlan = params.get('upgrade');
+    let storedPlan: string | null = null;
     try {
-      localStorage.setItem(
-        'facturo:v1:auth',
-        JSON.stringify({ isAuthenticated: true, currentUser: updatedUser })
-      );
-    } catch (e) {}
-
-    // Persistance immédiate et garantie dans Supabase pour que le plan ne soit plus jamais écrasé
-    if (currentUser.companyId) {
-      supabaseUpdateCompanySubscription(currentUser.companyId, newPlan, durationDays).catch((err) => {
-        console.warn('[InvoiceContext] Échec persistance abonnement Supabase :', err);
-      });
+      storedPlan = sessionStorage.getItem('omega:pending_plan');
+    } catch {}
+    const target = urlPlan || storedPlan;
+    if (target === 'pro' || target === 'business') {
+      try {
+        sessionStorage.removeItem('omega:pending_plan');
+      } catch {}
+      openUpgradeModal(target);
     }
+  }, [isAuthenticated, currentUser?.emailVerified, userPlan, openUpgradeModal]);
 
-    if (isFree) {
-      showToast({
-        title: 'Plan Gratuit activé',
-        message: 'Votre compte est repassé sur le Plan Gratuit (jusqu’à 5 factures / mois).',
-        kind: 'info',
-        duration: 5000,
-      });
-    } else {
-      showToast({
-        title: `Passage au ${SUBSCRIPTION_PLANS[newPlan].name} activé ! 🎉`,
-        message: `Votre abonnement (${durationDays} jours) est maintenant actif jusqu'au ${formatDateFR(expiresAt)}. Profitez de toutes les fonctionnalités avancées.`,
-        kind: 'success',
-        duration: 5000,
-      });
+  const refreshData = useCallback(async () => {
+    if (currentUser) {
+      invalidateSyncEtag(currentUser.companyId);
+      await loadUserData(currentUser, false);
     }
-  };
+  }, [currentUser]);
+
+  // Le plan provient UNIQUEMENT du serveur : relire le plan validé côté serveur après paiement
+  const upgradePlan = useCallback(async (_newPlan: SubscriptionPlan, _durationDays?: number) => {
+    if (!currentUser) return;
+    invalidateSyncEtag(currentUser.companyId);
+    await refreshData();
+  }, [currentUser, refreshData]);
 
   // Add a new invoice
   const addInvoice = (invoice: Invoice) => {
@@ -2056,12 +1975,12 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return;
     }
 
-    // Gating : Si c'est une facture réelle (hors devis) et que le quota du plan gratuit (5) est atteint
-    if (invoice.documentKind !== 'quote' && userPlan === 'free' && realInvoicesCount >= 5) {
+    // Gating : Si c'est une facture réelle (hors devis) et que le quota mensuel du plan gratuit (5/mois) est atteint
+    if (invoice.documentKind !== 'quote' && !invoice.number.startsWith('DEV-') && userPlan === 'free' && realInvoicesCount >= 5) {
       openUpgradeModal('pro');
       showToast({
-        title: 'Limite du Plan Gratuit atteinte (5/5 factures)',
-        message: 'Vous avez utilisé vos 5 factures gratuites. Passez au Plan Pro pour facturer en illimité.',
+        title: 'Limite du Plan Gratuit atteinte (5/5 factures ce mois)',
+        message: 'Vous avez utilisé vos 5 factures gratuites du mois en cours. Passez au Plan Pro pour facturer en illimité.',
         kind: 'warning',
         duration: 5000,
       });
@@ -2138,16 +2057,6 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const updatedNotifs = notifications.filter((n) => n.invoiceId !== id);
     saveNotifications(updatedNotifs);
 
-    // Nettoyer du registre de conversion si supprimé
-    try {
-      const rawConv = localStorage.getItem('facturo:v1:converted_quotes');
-      if (rawConv) {
-        const convMap = JSON.parse(rawConv);
-        delete convMap[id];
-        localStorage.setItem('facturo:v1:converted_quotes', JSON.stringify(convMap));
-      }
-    } catch (e) {}
-
     // Synchronisation Supabase (propriétaire ou collaborateur)
     supabaseDeleteInvoice(id, target?.number, currentUser?.companyId).catch((err) => {
       console.warn("[InvoiceContext] Échec suppression facture Supabase :", err);
@@ -2160,14 +2069,24 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     targetStatus: InvoiceStatus = 'sent',
     extraFields?: Partial<Invoice>
   ): Invoice | null => {
+    if (!permissions.canCreateInvoices || !permissions.canEditInvoices) {
+      showToast({
+        title: 'Action non autorisée',
+        message: `Votre rôle (${TEAM_ROLE_LABELS[memberRole]}) ne permet pas de convertir un devis en facture.`,
+        kind: 'warning',
+        duration: 4000,
+      });
+      return null;
+    }
+
     const quote = invoices.find((inv) => inv.id === quoteId);
     if (!quote) return null;
 
-    // Gating : conversion d'un devis en facture compte pour une facture réelle
+    // Gating : conversion d'un devis en facture compte pour le quota mensuel
     if (userPlan === 'free' && realInvoicesCount >= 5) {
       openUpgradeModal('pro');
       showToast({
-        title: 'Limite du Plan Gratuit atteinte (5/5 factures)',
+        title: 'Limite du Plan Gratuit atteinte (5/5 factures ce mois)',
         message: 'Pour convertir ce devis en facture officielle, passez au Plan Pro.',
         kind: 'warning',
         duration: 5000,
@@ -2175,7 +2094,8 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return null;
     }
 
-    // Determine the next sequential invoice number FAC-2026-XXXX
+    // Determine the next sequential invoice number FAC-<YEAR>-XXXX
+    const currentYear = new Date().getFullYear();
     const numbers = invoices
       .map((inv) => {
         const m = inv.number.match(/FAC-\d+-(\d+)/);
@@ -2183,7 +2103,7 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       })
       .filter((n) => !isNaN(n));
     const maxNum = numbers.length > 0 ? Math.max(...numbers) : 0;
-    const nextInvoiceNum = `FAC-2026-${String(maxNum + 1).padStart(4, '0')}`;
+    const nextInvoiceNum = `FAC-${currentYear}-${String(maxNum + 1).padStart(4, '0')}`;
 
     const originalQuoteNum = quote.number;
     const convertedNotes = extraFields?.notes || (quote.notes
@@ -2203,15 +2123,7 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const updated = invoices.map((inv) => (inv.id === quoteId ? convertedInvoice : inv));
     saveInvoices(updated);
 
-    // Enregistrement dans le registre persistant inviolable des conversions
-    try {
-      const rawConv = localStorage.getItem('facturo:v1:converted_quotes');
-      const convMap = rawConv ? JSON.parse(rawConv) : {};
-      convMap[quoteId] = { number: nextInvoiceNum, convertedAt: new Date().toISOString() };
-      localStorage.setItem('facturo:v1:converted_quotes', JSON.stringify(convMap));
-    } catch (e) {}
-
-    // Synchronisation Supabase immédiate et persistante (garantit qu'aucun rechargement ne repasse la facture en devis)
+    // Synchronisation Supabase immédiate et persistante
     supabaseUpdateInvoice(
       quoteId,
       {
@@ -2233,6 +2145,15 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Add client
   const addClient = (clientData: Omit<Client, 'id'> & { id?: string }): Client => {
+    if (!permissions.canManageClients) {
+      showToast({
+        title: 'Action non autorisée',
+        message: `Votre rôle (${TEAM_ROLE_LABELS[memberRole]}) ne permet pas de créer un client.`,
+        kind: 'warning',
+        duration: 4000,
+      });
+      return { ...clientData, id: '' };
+    }
     const tempId = clientData.id && clientData.id.length === 36
       ? clientData.id
       : (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `cli-${Date.now()}`);
@@ -2255,6 +2176,15 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Update client
   const updateClient = (id: string, updatedFields: Partial<Client>) => {
+    if (!permissions.canManageClients) {
+      showToast({
+        title: 'Action non autorisée',
+        message: `Votre rôle (${TEAM_ROLE_LABELS[memberRole]}) ne permet pas de modifier un client.`,
+        kind: 'warning',
+        duration: 4000,
+      });
+      return;
+    }
     const updatedClients = clients.map((c) => (c.id === id ? { ...c, ...updatedFields } : c));
     saveClients(updatedClients);
 
@@ -2294,6 +2224,15 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Add product
   const addProduct = (prodData: Omit<Product, 'id'> & { id?: string }): Product => {
+    if (!permissions.canManageProducts) {
+      showToast({
+        title: 'Action non autorisée',
+        message: `Votre rôle (${TEAM_ROLE_LABELS[memberRole]}) ne permet pas d'ajouter un produit au catalogue.`,
+        kind: 'warning',
+        duration: 4000,
+      });
+      return { ...prodData, id: '' };
+    }
     const tempId = prodData.id && prodData.id.length === 36
       ? prodData.id
       : (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `prod-${Date.now()}`);
@@ -2312,6 +2251,24 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
 
     return newProd;
+  };
+
+  // Update product
+  const updateProduct = (id: string, updatedFields: Partial<Product>) => {
+    if (!permissions.canManageProducts) {
+      showToast({
+        title: 'Action non autorisée',
+        message: `Votre rôle (${TEAM_ROLE_LABELS[memberRole]}) ne permet pas de modifier un produit du catalogue.`,
+        kind: 'warning',
+        duration: 4000,
+      });
+      return;
+    }
+    const updated = products.map((p) => (p.id === id ? { ...p, ...updatedFields } : p));
+    saveProducts(updated);
+    supabaseUpdateProduct(id, updatedFields, currentUser?.companyId).catch((err) => {
+      console.warn('[InvoiceContext] Échec mise à jour produit Supabase :', err);
+    });
   };
 
   const deleteProduct = (id: string) => {
@@ -2508,62 +2465,156 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return payments.filter((p) => p.date.startsWith(cleanMonth));
   }, [payments, selectedPeriod]);
 
-  // Recalculate KPIs for the active period (factures réelles pour le CA, inclut tous les règlements et acomptes encaissés)
-  const isRealInvoice = (i: Invoice) => (!i.documentKind || i.documentKind === 'invoice') && !i.number.startsWith('DEV-');
+  // Recalculate KPIs for the active period (factures réelles pour le CA, tendances réelles vs période précédente, zéro double comptage pending/overdue)
+  const isRealInvoice = (i: Invoice) =>
+    (!i.documentKind || i.documentKind === 'invoice') && !i.number.startsWith('DEV-');
+
+  const isInvoiceOverdue = (i: Invoice) => {
+    if (i.status === 'paid' || i.status === 'draft') return false;
+    const remaining = Math.max(0, i.total - (i.amountPaid || 0));
+    if (remaining <= 0) return false;
+    if (i.status === 'overdue') return true;
+    if (i.dueDate) {
+      return getDueDateDiffDays(i.dueDate) < 0;
+    }
+    return false;
+  };
+
+  const calcTrendPct = (current: number, previous: number): number => {
+    if (!previous || previous <= 0) return 0;
+    return Math.round(((current - previous) / previous) * 1000) / 10;
+  };
+
+  const getPreviousPeriodInvoices = (allInvoices: Invoice[], periodId: string): Invoice[] => {
+    const cleanMonth = periodId.replace('month:', '');
+    const monthMatch = cleanMonth.match(/^(\d{4})-(\d{2})$/);
+    if (monthMatch) {
+      const y = parseInt(monthMatch[1], 10);
+      const m = parseInt(monthMatch[2], 10) - 1;
+      const prevDate = new Date(y, m - 1, 1);
+      const prevPrefix = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+      return allInvoices.filter((inv) => inv.issueDate?.startsWith(prevPrefix));
+    }
+    if (periodId === 'ALL') {
+      const prevYear = String(new Date().getFullYear() - 1);
+      return allInvoices.filter((inv) => inv.issueDate?.startsWith(prevYear));
+    }
+    if (periodId.startsWith('year:')) {
+      const yr = parseInt(periodId.replace('year:', ''), 10);
+      if (!isNaN(yr)) {
+        return allInvoices.filter((inv) => inv.issueDate?.startsWith(String(yr - 1)));
+      }
+    }
+    if (periodId.startsWith('quarter:') || periodId.includes('-Q')) {
+      const q = periodId.replace('quarter:', '');
+      const m = q.match(/^(\d{4})-Q([1-4])$/);
+      if (m) {
+        let yr = parseInt(m[1], 10);
+        let qNum = parseInt(m[2], 10) - 1;
+        if (qNum < 1) {
+          qNum = 4;
+          yr -= 1;
+        }
+        const startM = (qNum - 1) * 3 + 1;
+        const validMonths = [
+          `${yr}-${String(startM).padStart(2, '0')}`,
+          `${yr}-${String(startM + 1).padStart(2, '0')}`,
+          `${yr}-${String(startM + 2).padStart(2, '0')}`,
+        ];
+        return allInvoices.filter((inv) => validMonths.some((vm) => inv.issueDate?.startsWith(vm)));
+      }
+    }
+    if (periodId.startsWith('semester:')) {
+      const s = periodId.replace('semester:', '');
+      const m = s.match(/^(\d{4})-S([1-2])$/);
+      if (m) {
+        let yr = parseInt(m[1], 10);
+        let sNum = parseInt(m[2], 10) - 1;
+        if (sNum < 1) {
+          sNum = 2;
+          yr -= 1;
+        }
+        const isS2 = sNum === 2;
+        return allInvoices.filter((inv) => {
+          const monthNum = parseInt((inv.issueDate || '').slice(5, 7), 10);
+          return (
+            inv.issueDate?.startsWith(String(yr)) &&
+            (isS2 ? monthNum >= 7 && monthNum <= 12 : monthNum >= 1 && monthNum <= 6)
+          );
+        });
+      }
+    }
+    if (periodId.startsWith('day:')) {
+      const target = periodId.replace('day:', '');
+      const d = new Date(`${target}T00:00:00`);
+      if (!isNaN(d.getTime())) {
+        d.setDate(d.getDate() - 1);
+        const prevIso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        return allInvoices.filter((inv) => inv.issueDate === prevIso);
+      }
+    }
+    if (periodId.startsWith('range:')) {
+      const parts = periodId.split(':');
+      if (parts.length === 3) {
+        const s = new Date(`${parts[1]}T00:00:00`);
+        const e = new Date(`${parts[2]}T00:00:00`);
+        if (!isNaN(s.getTime()) && !isNaN(e.getTime()) && e >= s) {
+          const spanDays = Math.round((e.getTime() - s.getTime()) / 86400000) + 1;
+          const prevEnd = new Date(s.getTime() - 86400000);
+          const prevStart = new Date(prevEnd.getTime() - (spanDays - 1) * 86400000);
+          const toIso = (dt: Date) =>
+            `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+          const ps = toIso(prevStart);
+          const pe = toIso(prevEnd);
+          return allInvoices.filter((inv) => inv.issueDate >= ps && inv.issueDate <= pe);
+        }
+      }
+    }
+    return [];
+  };
+
+  const periodOptions = React.useMemo(() => getDynamicPeriodOptions(), [selectedPeriod]);
 
   const periodKPIs: DashboardKPIs = React.useMemo(() => {
     const realInvoices = periodInvoices.filter(isRealInvoice);
     const activeInvoices = realInvoices.filter((i) => i.status !== 'draft');
     const totalInvoiced = activeInvoices.reduce((acc, i) => acc + i.total, 0);
 
-    // Montant encaissé au tableau de bord : cumule les règlements des factures ainsi que les acomptes perçus (y compris acomptes sur devis/commandes)
+    // Montant encaissé au tableau de bord : cumule les règlements des factures ainsi que les acomptes perçus
     const totalPaid = periodInvoices.reduce((acc, i) => acc + (i.amountPaid || 0), 0);
 
-    // RÈGLE MÉTIER : Le montant global de factures en attente prend en compte
-    // TOUTES les factures en attente de TOUS les mois
+    // RÈGLE MÉTIER SANS DOUBLE COMPTAGE :
+    // Une facture échue/en retard est comptée UNIQUEMENT dans totalOverdue (jamais aussi dans totalPending)
     const allRealInvoices = invoices.filter(isRealInvoice);
-    const totalPending = allRealInvoices
-      .filter((i) => i.status === 'sent' && (i.total - (i.amountPaid || 0) > 0))
-      .reduce((acc, i) => acc + Math.max(0, i.total - (i.amountPaid || 0)), 0);
-
     const totalOverdue = allRealInvoices
-      .filter((i) => {
-        if (i.status === 'paid' || i.status === 'draft') return false;
-        if (i.status === 'overdue') return true;
-        if (i.dueDate) {
-          const diff = getDueDateDiffDays(i.dueDate);
-          return diff < 0 && (i.total - (i.amountPaid || 0) > 0);
-        }
-        return false;
-      })
+      .filter(isInvoiceOverdue)
       .reduce((acc, i) => acc + Math.max(0, i.total - (i.amountPaid || 0)), 0);
 
-    let paidTrend = 0;
-    let invoicedTrend = 0;
-    let pendingTrend = 0;
-    let overdueTrend = 0;
+    const totalPending = allRealInvoices
+      .filter((i) => i.status === 'sent' && !isInvoiceOverdue(i) && i.total - (i.amountPaid || 0) > 0)
+      .reduce((acc, i) => acc + Math.max(0, i.total - (i.amountPaid || 0)), 0);
 
-    if (selectedPeriod === '2026-09') {
-      paidTrend = -14.2;
-      invoicedTrend = -8.5;
-      pendingTrend = 0;
-      overdueTrend = 12.5;
-    } else if (selectedPeriod === '2026-08') {
-      paidTrend = 28.5;
-      invoicedTrend = 24.1;
-      pendingTrend = 0;
-      overdueTrend = 0;
-    } else if (selectedPeriod === '2026-07') {
-      paidTrend = 15.0;
-      invoicedTrend = 10.0;
-      pendingTrend = 0;
-      overdueTrend = 0;
-    } else if (selectedPeriod === 'ALL') {
-      paidTrend = 21.4;
-      invoicedTrend = 18.2;
-      pendingTrend = -5.1;
-      overdueTrend = 4.2;
-    }
+    // Calcul réel des tendances par rapport à la période précédente (0% si période précédente = 0)
+    const prevPeriodInvs = getPreviousPeriodInvoices(invoices, selectedPeriod);
+    const prevRealInvoices = prevPeriodInvs.filter(isRealInvoice);
+    const prevTotalInvoiced = prevRealInvoices
+      .filter((i) => i.status !== 'draft')
+      .reduce((acc, i) => acc + i.total, 0);
+    const prevTotalPaid = prevPeriodInvs.reduce((acc, i) => acc + (i.amountPaid || 0), 0);
+
+    const periodOverdue = realInvoices
+      .filter(isInvoiceOverdue)
+      .reduce((acc, i) => acc + Math.max(0, i.total - (i.amountPaid || 0)), 0);
+    const periodPending = realInvoices
+      .filter((i) => i.status === 'sent' && !isInvoiceOverdue(i) && i.total - (i.amountPaid || 0) > 0)
+      .reduce((acc, i) => acc + Math.max(0, i.total - (i.amountPaid || 0)), 0);
+
+    const prevOverdue = prevRealInvoices
+      .filter(isInvoiceOverdue)
+      .reduce((acc, i) => acc + Math.max(0, i.total - (i.amountPaid || 0)), 0);
+    const prevPending = prevRealInvoices
+      .filter((i) => i.status === 'sent' && !isInvoiceOverdue(i) && i.total - (i.amountPaid || 0) > 0)
+      .reduce((acc, i) => acc + Math.max(0, i.total - (i.amountPaid || 0)), 0);
 
     return {
       totalInvoiced,
@@ -2571,40 +2622,35 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       totalPending,
       totalOverdue,
       invoicesCount: realInvoices.length,
-      paidTrend,
-      invoicedTrend,
-      pendingTrend,
-      overdueTrend,
+      paidTrend: calcTrendPct(totalPaid, prevTotalPaid),
+      invoicedTrend: calcTrendPct(totalInvoiced, prevTotalInvoiced),
+      pendingTrend: calcTrendPct(periodPending, prevPending),
+      overdueTrend: calcTrendPct(periodOverdue, prevOverdue),
     };
   }, [periodInvoices, invoices, selectedPeriod]);
 
-  // Overall KPIs (full year, uniquement sur les factures pour le CA, inclut tous les règlements et acomptes reçus)
+  // Overall KPIs (toutes factures, zéro double comptage entre totalPending et totalOverdue)
   const kpis: DashboardKPIs = React.useMemo(() => {
     const realInvoices = invoices.filter(isRealInvoice);
     const activeInvoices = realInvoices.filter((i) => i.status !== 'draft');
     const totalInvoiced = activeInvoices.reduce((acc, i) => acc + i.total, 0);
 
-    // Montant encaissé : total des factures soldées et de tous les acomptes perçus
     const totalPaid = invoices.reduce((acc, i) => acc + (i.amountPaid || 0), 0);
 
-    // RÈGLE MÉTIER : Le montant global de factures en attente prend en compte
-    // TOUTES les factures en attente de TOUS les mois
-    const allRealInvoices = invoices.filter(isRealInvoice);
-    const totalPending = allRealInvoices
-      .filter((i) => i.status === 'sent' && (i.total - (i.amountPaid || 0) > 0))
+    const totalOverdue = realInvoices
+      .filter(isInvoiceOverdue)
       .reduce((acc, i) => acc + Math.max(0, i.total - (i.amountPaid || 0)), 0);
 
-    const totalOverdue = allRealInvoices
-      .filter((i) => {
-        if (i.status === 'paid' || i.status === 'draft') return false;
-        if (i.status === 'overdue') return true;
-        if (i.dueDate) {
-          const diff = getDueDateDiffDays(i.dueDate);
-          return diff < 0 && (i.total - (i.amountPaid || 0) > 0);
-        }
-        return false;
-      })
+    const totalPending = realInvoices
+      .filter((i) => i.status === 'sent' && !isInvoiceOverdue(i) && i.total - (i.amountPaid || 0) > 0)
       .reduce((acc, i) => acc + Math.max(0, i.total - (i.amountPaid || 0)), 0);
+
+    // Tendances réelles mois en cours vs mois précédent (0% si mois précédent = 0)
+    const curMonthId = getCurrentMonthPeriodId();
+    const curMonthInvs = invoices.filter((inv) => inv.issueDate?.startsWith(curMonthId));
+    const prevMonthInvs = getPreviousPeriodInvoices(invoices, curMonthId);
+    const curMonthReal = curMonthInvs.filter(isRealInvoice);
+    const prevMonthReal = prevMonthInvs.filter(isRealInvoice);
 
     return {
       totalInvoiced,
@@ -2612,10 +2658,26 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       totalPending,
       totalOverdue,
       invoicesCount: realInvoices.length,
-      paidTrend: 0,
-      invoicedTrend: 0,
-      pendingTrend: 0,
-      overdueTrend: 0,
+      paidTrend: calcTrendPct(
+        curMonthInvs.reduce((acc, i) => acc + (i.amountPaid || 0), 0),
+        prevMonthInvs.reduce((acc, i) => acc + (i.amountPaid || 0), 0)
+      ),
+      invoicedTrend: calcTrendPct(
+        curMonthReal.filter((i) => i.status !== 'draft').reduce((acc, i) => acc + i.total, 0),
+        prevMonthReal.filter((i) => i.status !== 'draft').reduce((acc, i) => acc + i.total, 0)
+      ),
+      pendingTrend: calcTrendPct(
+        curMonthReal
+          .filter((i) => i.status === 'sent' && !isInvoiceOverdue(i) && i.total - (i.amountPaid || 0) > 0)
+          .reduce((acc, i) => acc + Math.max(0, i.total - (i.amountPaid || 0)), 0),
+        prevMonthReal
+          .filter((i) => i.status === 'sent' && !isInvoiceOverdue(i) && i.total - (i.amountPaid || 0) > 0)
+          .reduce((acc, i) => acc + Math.max(0, i.total - (i.amountPaid || 0)), 0)
+      ),
+      overdueTrend: calcTrendPct(
+        curMonthReal.filter(isInvoiceOverdue).reduce((acc, i) => acc + Math.max(0, i.total - (i.amountPaid || 0)), 0),
+        prevMonthReal.filter(isInvoiceOverdue).reduce((acc, i) => acc + Math.max(0, i.total - (i.amountPaid || 0)), 0)
+      ),
     };
   }, [invoices]);
 
@@ -2633,7 +2695,7 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         periodInvoices,
         periodPayments,
         periodKPIs,
-        periodOptions: PERIOD_OPTIONS,
+        periodOptions,
         notifications,
         markNotificationAsRead,
         markAllNotificationsAsRead,
@@ -2650,6 +2712,7 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updateClient,
         deleteClient,
         addProduct,
+        updateProduct,
         deleteProduct,
         addPayment,
         getInvoice,
@@ -2657,11 +2720,8 @@ export const InvoiceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         isAuthenticated,
         authLoading,
         isDataLoading,
-        refreshData: async () => {
-          if (currentUser) {
-            await loadUserData(currentUser);
-          }
-        },
+        refreshData,
+        syncSessionFromSupabase,
         pendingVerificationUser,
         login,
         register,

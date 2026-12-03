@@ -15,6 +15,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { useInvoices, SUBSCRIPTION_PLANS } from '@/lib/store/invoice-context';
+import { createClient } from '@/lib/supabase/client';
 import { SubscriptionPlan } from '@/lib/types';
 import { formatFCFA } from '@/lib/money/format';
 import {
@@ -34,16 +35,20 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
   onClose,
   defaultPlan = 'pro',
 }) => {
-  const { currentUser, userPlan, realInvoicesCount, upgradePlan, showToast } = useInvoices();
+  const { currentUser, userPlan, realInvoicesCount, showToast } = useInvoices();
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlan>(
     defaultPlan === 'free' ? 'pro' : defaultPlan
   );
   const [selectedDuration, setSelectedDuration] = useState<SubscriptionDuration>('1m');
   const [paymentMethod, setPaymentMethod] = useState<'mtn' | 'moov' | 'celtiis' | 'wave' | 'card'>('mtn');
   const [phoneNumber, setPhoneNumber] = useState('');
-  const [isTestLive, setIsTestLive] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [success, setSuccess] = useState(false);
+  const [success] = useState(false);
+
+  const isNativeAndroid =
+    typeof window !== 'undefined' &&
+    (Boolean((window as any).OmegaNative) ||
+      window.navigator.userAgent.includes('OmegaFactureAndroid'));
 
   const currentPricing = calculatePlanPrice(selectedPlan, selectedDuration);
   const proPricing = calculatePlanPrice('pro', selectedDuration);
@@ -80,24 +85,29 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
   const businessPlan = SUBSCRIPTION_PLANS.business;
 
   const handleUpgrade = async () => {
+    if (isNativeAndroid) return;
     setLoading(true);
     try {
-      const finalAmount = isTestLive ? 100 : currentPricing.totalFCFA;
+      const supabase = createClient();
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (session?.access_token) {
+        headers.Authorization = `Bearer ${session.access_token}`;
+      }
+
       const res = await fetch('/api/payments/fedapay/create-checkout', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
-          amount: finalAmount,
-          isTestLive,
-          description: `Abonnement ${SUBSCRIPTION_PLANS[selectedPlan].name} (${selectedDuration === '1m' ? '1 mois' : selectedDuration === '3m' ? '3 mois' : selectedDuration === '6m' ? '6 mois' : '1 an'}) ${isTestLive ? '[TEST LIVE 100F]' : ''} OMEGA FACTURE`,
           plan: selectedPlan,
           duration: selectedDuration,
-          durationDays: currentPricing.durationDays,
-          months: currentPricing.months,
+          paymentMethod,
           customerName: currentUser?.name || 'Abonné OMEGA FACTURE',
           customerEmail: currentUser?.email || '',
           customerPhone: phoneNumber,
-          userId: currentUser?.id,
           companyId: currentUser?.companyId,
         }),
       });
@@ -110,11 +120,9 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
             'facturo:v1:pending_upgrade',
             JSON.stringify({
               plan: selectedPlan,
-              amount: finalAmount,
-              isTestLive,
+              amount: data.amount || currentPricing.totalFCFA,
               duration: selectedDuration,
               durationDays: currentPricing.durationDays,
-              userId: currentUser?.id,
               companyId: currentUser?.companyId,
               transactionId: data.transactionId,
               timestamp: Date.now(),
@@ -128,7 +136,6 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
           message: 'Ouverture du guichet officiel sécurisé (MTN, Moov, Celtiis, Wave, Carte)...',
           duration: 3500,
         });
-        // Redirection immédiate vers le guichet officiel FedaPay
         window.location.assign(data.checkoutUrl);
         return;
       }
@@ -397,105 +404,105 @@ export const UpgradePlanModal: React.FC<UpgradePlanModalProps> = ({
             </div>
           </div>
 
-          {/* Payment Method Selector */}
-          <div className="bg-[#FAFAF9] dark:bg-[#111622] rounded-2xl p-5 border border-slate-200/80 dark:border-slate-800 text-left">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                Moyen de règlement en FCFA :
-              </span>
-              <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1">
-                <ShieldCheck className="w-3.5 h-3.5" />
-                Paiement direct sécurisé
-              </span>
+          {/* Payment Method Selector (masqué sur l'app native Android — modèle Companion B2B conforme Google Play) */}
+          {isNativeAndroid ? (
+            <div className="bg-slate-50 dark:bg-[#111622] rounded-2xl p-5 border border-slate-200/80 dark:border-slate-800 text-left space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-brand-700 dark:text-brand-400">
+                <ShieldCheck className="w-4 h-4" />
+                <span>Gestion de votre abonnement entreprise</span>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                Votre formule actuelle est synchronisée automatiquement avec votre compte entreprise OMEGA FACTURE. Pour souscrire ou modifier l’abonnement de votre organisation, connectez-vous à votre espace d’administration web depuis votre navigateur habituel.
+              </p>
             </div>
+          ) : (
+            <div className="bg-[#FAFAF9] dark:bg-[#111622] rounded-2xl p-5 border border-slate-200/80 dark:border-slate-800 text-left">
+              <div className="flex items-center justify-between mb-3">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                  Moyens acceptés sur le guichet FedaPay (FCFA) :
+                </span>
+                <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  Paiement direct sécurisé
+                </span>
+              </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 mb-4">
-              {[
-                { id: 'mtn', label: 'MTN MoMo', badge: '🟨 MTN MoMo', color: 'border-yellow-400' },
-                { id: 'moov', label: 'Moov', badge: '🟦 Moov Money', color: 'border-blue-500' },
-                { id: 'celtiis', label: 'Celtiis', badge: '🟩 Celtiis Cash', color: 'border-emerald-500' },
-                { id: 'wave', label: 'Wave', badge: '🌊 Wave', color: 'border-blue-400' },
-                { id: 'card', label: 'Carte', badge: '💳 Carte Visa', color: 'border-slate-400' },
-              ].map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setPaymentMethod(m.id as any)}
-                  className={`p-2.5 rounded-xl border text-xs font-bold transition-all text-center cursor-pointer ${
-                    paymentMethod === m.id
-                      ? 'border-brand-600 bg-brand-50 text-brand-700 dark:bg-brand-950/60 dark:text-brand-300 ring-2 ring-brand-500/20 shadow-xs'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <span>{m.badge}</span>
-                </button>
-              ))}
-            </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 mb-4">
+                {[
+                  { id: 'mtn', label: 'MTN MoMo', badge: '🟨 MTN MoMo' },
+                  { id: 'moov', label: 'Moov', badge: '🟦 Moov Money' },
+                  { id: 'celtiis', label: 'Celtiis', badge: '🟩 Celtiis Cash' },
+                  { id: 'wave', label: 'Wave', badge: '🌊 Wave' },
+                  { id: 'card', label: 'Carte', badge: '💳 Carte Visa' },
+                ].map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setPaymentMethod(m.id as any)}
+                    className={`p-2.5 rounded-xl border text-xs font-bold transition-all text-center cursor-pointer ${
+                      paymentMethod === m.id
+                        ? 'border-brand-600 bg-brand-50 text-brand-700 dark:bg-brand-950/60 dark:text-brand-300 ring-2 ring-brand-500/20 shadow-sm'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <span>{m.badge}</span>
+                  </button>
+                ))}
+              </div>
 
-            <div className="flex flex-col sm:flex-row items-center gap-3">
-              <div className="w-full sm:flex-1">
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block">
-                    Numéro de téléphone (Mobile Money / Contact) :
-                  </label>
+              <div className="flex flex-col sm:flex-row items-center gap-3">
+                <div className="w-full sm:flex-1">
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block">
+                      Numéro de téléphone (Mobile Money / Contact) :
+                    </label>
+                  </div>
+                  <input
+                    type="tel"
+                    value={phoneNumber}
+                    onChange={(e) => setPhoneNumber(e.target.value)}
+                    placeholder="Ex: 97 00 00 00 ou +229..."
+                    className="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono focus:ring-2 focus:ring-brand-500 outline-none"
+                  />
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
+                    💡 Débit sécurisé instantané via <strong>MTN Mobile Money</strong>, <strong>Moov Money</strong>, <strong>Celtiis Cash</strong>, <strong>Wave</strong> ou <strong>Carte Visa / Mastercard</strong>.
+                  </p>
+                </div>
+
+                <div className="w-full sm:w-auto sm:self-end">
                   <button
                     type="button"
-                    onClick={() => setIsTestLive(!isTestLive)}
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-md transition-all cursor-pointer flex items-center gap-1 ${
-                      isTestLive
-                        ? 'bg-amber-500 text-white shadow-xs'
-                        : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 bg-slate-200/60 dark:bg-slate-800'
+                    onClick={handleUpgrade}
+                    disabled={loading || success}
+                    className={`w-full sm:w-auto px-8 py-3 rounded-xl font-black text-sm text-white shadow-lg transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer ${
+                      selectedPlan === 'business'
+                        ? 'bg-purple-600 hover:bg-purple-700 shadow-purple-600/30'
+                        : 'bg-brand-600 hover:bg-brand-700 shadow-brand-600/30'
                     }`}
-                    title="Activer le mode test direct 100 FCFA"
                   >
-                    <span>{isTestLive ? '⚡ Test Live (100 F) Activé' : 'Option Test Live (100 F)'}</span>
+                    {loading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Redirection vers FedaPay...</span>
+                      </>
+                    ) : success ? (
+                      <>
+                        <CheckCircle2 className="w-4 h-4 text-emerald-300" />
+                        <span>Abonnement activé !</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>
+                          Payer {formatFCFA(currentPricing.totalFCFA)} &amp; Activer ({SUBSCRIPTION_DURATIONS.find((d) => d.id === selectedDuration)?.label})
+                        </span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
                   </button>
                 </div>
-                <input
-                  type="tel"
-                  value={phoneNumber}
-                  onChange={(e) => setPhoneNumber(e.target.value)}
-                  placeholder="Ex: 97 00 00 00 ou +229..."
-                  className="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono focus:ring-2 focus:ring-brand-500 outline-none"
-                />
-                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
-                  💡 Débit sécurisé instantané en direct via <strong>MTN Mobile Money</strong>, <strong>Moov Money</strong>, <strong>Celtiis Cash</strong>, <strong>Wave</strong> ou <strong>Carte Visa / Mastercard</strong>.
-                </p>
-              </div>
-
-              <div className="w-full sm:w-auto sm:self-end">
-                <button
-                  type="button"
-                  onClick={handleUpgrade}
-                  disabled={loading || success}
-                  className={`w-full sm:w-auto px-8 py-3 rounded-xl font-black text-sm text-white shadow-lg transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer ${
-                    selectedPlan === 'business'
-                      ? 'bg-purple-600 hover:bg-purple-700 shadow-purple-600/30'
-                      : 'bg-brand-600 hover:bg-brand-700 shadow-brand-600/30'
-                  }`}
-                >
-                  {loading ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Redirection vers FedaPay...</span>
-                    </>
-                  ) : success ? (
-                    <>
-                      <CheckCircle2 className="w-4 h-4 text-emerald-300" />
-                      <span>Abonnement activé !</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>
-                        Payer {formatFCFA(isTestLive ? 100 : currentPricing.totalFCFA)} &amp; Activer {isTestLive ? '(Test 100F)' : `(${SUBSCRIPTION_DURATIONS.find((d) => d.id === selectedDuration)?.label})`}
-                      </span>
-                      <ArrowRight className="w-4 h-4" />
-                    </>
-                  )}
-                </button>
               </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Footer Guarantee */}

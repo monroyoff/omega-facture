@@ -15,6 +15,7 @@ import {
   TeamInvitation,
 } from '@/lib/team/types';
 import { sendTeamInvitationEmail } from '@/lib/team/email';
+import { getCanonicalAppUrl } from '@/lib/security/server-security';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -22,12 +23,8 @@ export const revalidate = 0;
 const VALID_INVITABLE_ROLES: InvitableTeamRole[] = ['admin', 'accountant', 'sales', 'viewer'];
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function getPublicBaseUrl(req: NextRequest): string {
-  const configured = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
-  if (configured) return configured;
-  const proto = req.headers.get('x-forwarded-proto') || 'https';
-  const host = req.headers.get('x-forwarded-host') || req.headers.get('host') || 'www.omegafacture.site';
-  return `${proto}://${host}`;
+function getPublicBaseUrl(): string {
+  return getCanonicalAppUrl();
 }
 
 /**
@@ -53,7 +50,7 @@ export async function GET(req: NextRequest) {
     const activeMembersCount = team.members.filter((m) => m.status === 'active').length;
     const pendingInvitationsCount = team.invitations.length;
     const seatsUsed = activeMembersCount + pendingInvitationsCount;
-    const baseUrl = getPublicBaseUrl(req);
+    const baseUrl = getPublicBaseUrl();
 
     return NextResponse.json({
       success: true,
@@ -74,11 +71,14 @@ export async function GET(req: NextRequest) {
         ...m,
         roleLabel: TEAM_ROLE_LABELS[m.role] || m.role,
       })),
-      invitations: team.invitations.map((inv) => ({
-        ...inv,
-        roleLabel: TEAM_ROLE_LABELS[inv.role] || inv.role,
-        inviteUrl: `${baseUrl}/invite/${inv.token}`,
-      })),
+      // Ne jamais exposer les tokens ni les liens d'invitation aux membres non-admins
+      invitations: access.permissions.canManageTeam
+        ? team.invitations.map((inv) => ({
+            ...inv,
+            roleLabel: TEAM_ROLE_LABELS[inv.role] || inv.role,
+            inviteUrl: `${baseUrl}/invite/${inv.token}`,
+          }))
+        : [],
     });
   } catch (err: any) {
     console.error('[GET /api/team] Erreur :', err?.message || err);
@@ -199,7 +199,7 @@ export async function POST(req: NextRequest) {
     await saveCompanyTeam(team);
     await saveInvitationToken(invitation);
 
-    const baseUrl = getPublicBaseUrl(req);
+    const baseUrl = getPublicBaseUrl();
     const inviteUrl = `${baseUrl}/invite/${token}`;
 
     // Envoi de l'email d'invitation professionnel (non bloquant si SMTP indisponible)
@@ -266,6 +266,12 @@ export async function PATCH(req: NextRequest) {
     if (target.role === 'owner' || target.id === access.company?.user_id) {
       return NextResponse.json(
         { success: false, error: 'Le rôle du Propriétaire principal ne peut pas être modifié.' },
+        { status: 403 }
+      );
+    }
+    if (target.role === 'admin' && !access.isOwner) {
+      return NextResponse.json(
+        { success: false, error: 'Seul le Propriétaire peut modifier le rôle d’un autre Administrateur.' },
         { status: 403 }
       );
     }
@@ -345,6 +351,12 @@ export async function DELETE(req: NextRequest) {
       if (target.role === 'owner' || target.id === access.company?.user_id) {
         return NextResponse.json(
           { success: false, error: 'Impossible de retirer le Propriétaire principal de l’entreprise.' },
+          { status: 403 }
+        );
+      }
+      if (target.role === 'admin' && !access.isOwner) {
+        return NextResponse.json(
+          { success: false, error: 'Seul le Propriétaire peut révoquer un Administrateur.' },
           { status: 403 }
         );
       }

@@ -28,9 +28,12 @@ import {
   Plus,
   Trash2,
   Send,
+  Lock,
 } from 'lucide-react';
 import { Invoice, InvoiceStatus } from '@/lib/types';
 import { formatFCFA, formatDateFR } from '@/lib/money/format';
+import { calculateInvoiceTotals } from '@/lib/invoice/calc';
+import { findUemoaCountry } from '@/lib/tax/uemoa-tax';
 import { StatusBadge } from '@/components/ui/Badge';
 import { RelanceModal } from '@/components/invoices/RelanceModal';
 import { ShareDocumentModal } from '@/components/invoices/ShareDocumentModal';
@@ -61,12 +64,22 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
     invoice.documentKind ||
     (invoice.number.startsWith('DEV-') ? 'quote' : 'invoice');
 
+  // Conformité comptable OHADA : toute facture déjà soldée ou ayant reçu un règlement est verrouillée
+  const isLockedOhada =
+    docKind !== 'quote' && (invoice.status === 'paid' || (invoice.amountPaid || 0) > 0);
+
   const emitterName = invoice?.sellerName || currentUser?.organization || 'Mon Entreprise';
   const emitterEmail = invoice?.sellerEmail || currentUser?.email || '';
   const emitterPhone = invoice?.sellerPhone || currentUser?.phone || '';
-  const emitterAddress = invoice?.sellerAddress || (currentUser?.country ? `${currentUser.country}` : 'Zone UEMOA');
+  const emitterAddress = invoice?.sellerAddress || currentUser?.address || currentUser?.country || '';
   const emitterTaxId = invoice?.sellerTaxId || currentUser?.ifu || '';
   const signatory = invoice?.signatoryName || invoice?.sellerName || currentUser?.name || currentUser?.organization || 'La Direction';
+  const docCurrency = invoice.currency === 'XOF' ? 'FCFA' : invoice.currency || 'FCFA';
+  const countryProfile = findUemoaCountry(currentUser?.country || (docCurrency === 'EUR' ? 'FR' : 'BJ'));
+  const computedTotals =
+    invoice.items && invoice.items.length > 0
+      ? calculateInvoiceTotals(invoice.items, invoice.discount || 0, invoice.amountPaid || 0, docCurrency)
+      : null;
 
   const handleDownloadPDF = async () => {
     if (!invoice || isDownloadingPDF) return;
@@ -78,6 +91,7 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
         companyEmail: emitterEmail,
         companyPhone: emitterPhone,
         companyAddress: emitterAddress,
+        companyCountry: currentUser?.country,
         companyTaxId: emitterTaxId,
         signatoryName: signatory,
         signatureImage: invoice.signatureImage || currentUser?.signatureImage,
@@ -91,26 +105,43 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
       });
     } catch (e) {
       console.error('Erreur téléchargement PDF :', e);
-      window.print();
+      handlePrint();
     } finally {
       setIsDownloadingPDF(false);
     }
   };
 
   const handlePrint = () => {
+    const omegaNative = typeof window !== 'undefined' ? (window as any).OmegaNative : undefined;
+    if (omegaNative && typeof omegaNative.printCurrentPage === 'function') {
+      omegaNative.printCurrentPage(`OMEGA FACTURE - ${invoice.number}`);
+      return;
+    }
     window.print();
   };
 
   const handleWhatsApp = () => {
     const docLabel = docKind === 'quote' ? 'votre devis' : 'votre facture';
-    const docCurrency = invoice.currency === 'XOF' ? 'FCFA' : invoice.currency || 'FCFA';
     const text = `Bonjour ${invoice.client.name}, voici ${docLabel} ${invoice.number} d'un montant de ${formatFCFA(invoice.total, docCurrency)} émis(e) par OMEGA FACTURE. Merci de votre confiance !`;
-    const cleanPhone = invoice.client.phone.replace(/[^0-9]/g, '');
-    window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`, '_blank');
+    const cleanPhone = (invoice.client.phone || '').replace(/[^0-9]/g, '');
+    const waUrl = cleanPhone
+      ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`
+      : `https://wa.me/?text=${encodeURIComponent(text)}`;
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
   };
 
   const handleConfirmDelete = () => {
     if (!invoice) return;
+    if (isLockedOhada) {
+      setShowDeleteModal(false);
+      showToast({
+        title: 'Facture soldée : verrouillée (conformité OHADA)',
+        message: `La facture ${invoice.number} comporte déjà un règlement et ne peut plus être supprimée.`,
+        kind: 'warning',
+        duration: 4500,
+      });
+      return;
+    }
     const num = invoice.number;
     deleteInvoice(invoice.id);
     setShowDeleteModal(false);
@@ -265,7 +296,7 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                 <span className="hidden sm:inline">Relancer</span>
               </button>
             )}
-            {(invoice.status === 'draft' || docKind === 'quote') && (
+            {!isLockedOhada && (invoice.status === 'draft' || docKind === 'quote') && (
               <Link
                 href={`/invoices/${invoice.id}/edit`}
                 className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 active:scale-95 text-white text-xs font-bold shadow-sm transition-all"
@@ -286,15 +317,26 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                 <span>Facturer</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setShowDeleteModal(true)}
-              className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-colors cursor-pointer active:scale-95"
-              title={`Supprimer ${docKind === 'quote' ? 'ce devis' : 'cette facture'}`}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Supprimer</span>
-            </button>
+            {isLockedOhada ? (
+              <span
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 text-xs font-semibold"
+                title="Facture soldée : verrouillée (conformité OHADA)"
+              >
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden md:inline">Facture soldée : verrouillée (conformité OHADA)</span>
+                <span className="md:hidden">Verrouillée</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowDeleteModal(true)}
+                className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-colors cursor-pointer active:scale-95"
+                title={`Supprimer ${docKind === 'quote' ? 'ce devis' : 'cette facture'}`}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Supprimer</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setIsShareModalOpen(true)}
@@ -366,7 +408,7 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                     OMEGA FACTURE
                   </div>
                   <div className="text-[11px] text-slate-400">
-                    Bénin & UEMOA
+                    {countryProfile.name} ({countryProfile.currency})
                   </div>
                 </div>
               </div>
@@ -460,35 +502,61 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
               </table>
             </div>
 
-            {/* Financial Summary */}
+            {/* Financial Summary (OHADA / UE compliant) */}
             <div className="border-t border-slate-200 pt-5 flex justify-end">
               <div className="w-full sm:w-80 space-y-2 text-xs">
                 <div className="flex justify-between text-slate-600">
-                  <span>Sous-total HT :</span>
+                  <span>Brut HT (Sous-total) :</span>
                   <span className="font-semibold text-slate-900">
-                    {formatFCFA(invoice.subtotal, invoice.currency)}
+                    {formatFCFA(computedTotals ? computedTotals.subtotalHT : invoice.subtotal, docCurrency)}
                   </span>
                 </div>
-                {invoice.discount > 0 && (
-                  <div className="flex justify-between text-emerald-600">
-                    <span>Remise commerciale accordée :</span>
-                    <span className="font-semibold">
-                      -{formatFCFA(invoice.discount, invoice.currency)}
+                {(computedTotals ? computedTotals.discountAmount : invoice.discount) > 0 && (
+                  <>
+                    <div className="flex justify-between text-emerald-600">
+                      <span>Remise globale :</span>
+                      <span className="font-semibold">
+                        -{formatFCFA(computedTotals ? computedTotals.discountAmount : invoice.discount, docCurrency)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-slate-800 font-semibold border-t border-slate-100 pt-1">
+                      <span>Net Commercial HT :</span>
+                      <span>
+                        {formatFCFA(
+                          computedTotals
+                            ? computedTotals.netHT
+                            : Math.max(0, invoice.subtotal - (invoice.discount || 0)),
+                          docCurrency
+                        )}
+                      </span>
+                    </div>
+                  </>
+                )}
+                {computedTotals && computedTotals.vatBreakdown.length > 0 ? (
+                  computedTotals.vatBreakdown.map((v) => (
+                    <div key={v.rate} className="flex justify-between text-slate-600">
+                      <span>
+                        {computedTotals.vatBreakdown.length > 1
+                          ? `TVA ${v.rate}% (base ${formatFCFA(v.base, docCurrency)}) :`
+                          : `TVA (${v.rate}%) :`}
+                      </span>
+                      <span className="font-semibold text-slate-900">
+                        {formatFCFA(v.vat, docCurrency)}
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  <div className="flex justify-between text-slate-600">
+                    <span>TVA (0%) :</span>
+                    <span className="font-semibold text-slate-900">
+                      {formatFCFA(invoice.vatAmount || 0, docCurrency)}
                     </span>
                   </div>
                 )}
-                <div className="flex justify-between text-slate-600">
-                  <span>
-                    TVA ({invoice.vatAmount > 0 ? `${invoice.items?.find((it) => (it.vatRate || 0) > 0)?.vatRate || 18}%` : '0% Exonéré'}) :
-                  </span>
-                  <span className="font-semibold text-slate-900">
-                    {formatFCFA(invoice.vatAmount, invoice.currency)}
-                  </span>
-                </div>
                 <div className="flex justify-between text-base font-extrabold text-slate-900 border-t-2 border-slate-900 pt-2.5">
                   <span>Total TTC :</span>
                   <span className="text-brand-600">
-                    {formatFCFA(invoice.total, invoice.currency)}
+                    {formatFCFA(computedTotals ? computedTotals.totalTTC : invoice.total, docCurrency)}
                   </span>
                 </div>
 
@@ -496,16 +564,32 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                   <>
                     <div className="flex justify-between text-emerald-600 pt-1 text-xs font-semibold">
                       <span>Acompte déjà réglé :</span>
-                      <span>{formatFCFA(invoice.amountPaid, invoice.currency)}</span>
+                      <span>{formatFCFA(invoice.amountPaid, docCurrency)}</span>
                     </div>
                     <div className="flex justify-between text-sm font-bold text-slate-900 border-t border-slate-200 pt-1">
                       <span>Reste à payer :</span>
-                      <span>{formatFCFA(invoice.total - invoice.amountPaid, invoice.currency)}</span>
+                      <span>
+                        {formatFCFA(
+                          Math.max(0, (computedTotals ? computedTotals.totalTTC : invoice.total) - invoice.amountPaid),
+                          docCurrency
+                        )}
+                      </span>
                     </div>
                   </>
                 )}
               </div>
             </div>
+
+            {invoice.notes && invoice.notes.trim() && (
+              <div className="mt-5 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
+                <span className="font-bold text-slate-500 uppercase tracking-wider text-[10px] block mb-1">
+                  Notes &amp; Observations
+                </span>
+                <p className="text-slate-700 whitespace-pre-line leading-relaxed">
+                  {invoice.notes}
+                </p>
+              </div>
+            )}
 
             {/* Payment instructions & Signature */}
             <div className="mt-8 pt-6 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-6 text-xs">
@@ -554,7 +638,11 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                 </div>
                 <div className="flex items-center gap-1 text-[10px] text-emerald-600 font-semibold mt-3">
                   <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Document certifié conforme UEMOA</span>
+                  <span>
+                    {countryProfile.region === 'europe'
+                      ? `Document certifié conforme (${countryProfile.name})`
+                      : 'Document certifié conforme OHADA / UEMOA'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -634,7 +722,7 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
 
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               Ce devis pour <strong>{invoice.client.company || invoice.client.name}</strong> d'un montant de{' '}
-              <strong>{formatFCFA(invoice.total)}</strong> va être transformé en <strong>Facture officielle</strong> avec attribution automatique d'un numéro séquentiel <code>FAC-2026-XXXX</code> et statut <strong>« Facture envoyée »</strong>.
+              <strong>{formatFCFA(invoice.total, docCurrency)}</strong> va être transformé en <strong>Facture officielle</strong> avec attribution automatique d'un numéro séquentiel <code>FAC-{new Date().getFullYear()}-XXXX</code> et statut <strong>« Facture envoyée »</strong>.
             </p>
             <p className="text-[11px] text-brand-600 dark:text-brand-400 font-semibold bg-brand-50 dark:bg-brand-950/40 p-2.5 rounded-xl border border-brand-200/60 dark:border-brand-800/60">
               💡 Le document sortira automatiquement de la liste des Devis pour intégrer la liste officielle de vos Factures.

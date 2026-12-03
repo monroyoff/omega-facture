@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import {
   LayoutDashboard,
@@ -18,14 +18,7 @@ import {
   ChevronsUpDown,
   LogIn,
   LogOut,
-  User,
-  ShieldCheck,
   Check,
-  Lock,
-  Mail,
-  Key,
-  Eye,
-  EyeOff,
   Sparkles,
   ChevronRight,
   ArrowLeft,
@@ -48,29 +41,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activePath = '/dashboard',
 }) => {
   const [isDark, setIsDark] = useState(false);
-  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
+  const [authModalMode] = useState<'login' | 'register'>('login');
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [sessionModalOpen, setSessionModalOpen] = useState(false);
   const [authToast, setAuthToast] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
+  const [isAndroidApp, setIsAndroidApp] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const {
     currentUser,
     isAuthenticated,
-    login,
     logout,
     invoices,
     userPlan,
     realInvoicesCount,
     openUpgradeModal,
   } = useInvoices();
-  const profileMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setMounted(true);
+    if (typeof navigator !== 'undefined' && navigator.userAgent.includes('OmegaFactureAndroid')) {
+      setIsAndroidApp(true);
+    }
   }, []);
+
+  const closeOnMobile = () => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      onClose();
+    }
+  };
 
   const pendingCount = invoices.filter((i) => i.status === 'sent' || i.status === 'overdue').length;
 
@@ -101,21 +102,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   }, []);
 
-  // Close profile menu when clicking outside
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
-        setProfileMenuOpen(false);
-      }
-    };
-    if (profileMenuOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [profileMenuOpen]);
-
   const toggleDarkMode = () => {
     if (isDark) {
       document.documentElement.classList.remove('dark');
@@ -128,11 +114,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   };
 
-  const [loggingOut, setLoggingOut] = useState(false);
-
   const handleLogout = async () => {
     setLoggingOut(true);
-    setProfileMenuOpen(false);
     try {
       await logout();
     } catch (e) {
@@ -164,14 +147,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Sidebar Container */}
       <aside
-        className={`fixed top-0 bottom-0 left-0 z-[70] w-72 bg-white dark:bg-[#0c1017] border-r border-slate-200/80 dark:border-slate-800/80 flex flex-col justify-between transition-transform duration-200 ease-in-out ${
+        className={`fixed top-0 bottom-0 left-0 z-[70] w-72 bg-white dark:bg-[#0c1017] border-r border-slate-200/80 dark:border-slate-800/80 flex flex-col justify-between transition-transform duration-200 ease-in-out pt-safe pb-safe ${
           isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
         <div className="flex flex-col flex-1 overflow-y-auto">
-          {/* Header Brand matching screenshot */}
+          {/* Header Brand */}
           <div className="h-16 px-6 flex items-center justify-between border-b border-slate-100 dark:border-slate-800/80">
-            <Link href="/dashboard" className="flex items-center gap-2.5 group">
+            <Link href="/dashboard" onClick={closeOnMobile} className="flex items-center gap-2.5 group">
               <img
                 src="/icons/logo-shield.png"
                 alt="OMEGA FACTURE"
@@ -204,16 +187,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={() => {
                 setSearchModalOpen(true);
-                if (window.innerWidth < 1024) onClose();
+                closeOnMobile();
               }}
-              className="w-full relative flex items-center justify-between px-3 py-2 text-xs bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white transition-all shadow-2xs group cursor-pointer text-left"
+              className="w-full relative flex items-center justify-between px-3 py-2 text-xs bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white transition-all shadow-sm group cursor-pointer text-left"
               title="Recherche globale dans toute l'application (⌘K)"
             >
               <div className="flex items-center gap-2">
                 <Search className="w-3.5 h-3.5 text-slate-400 group-hover:text-brand-600 transition-colors" />
                 <span className="font-medium">Recherche globale...</span>
               </div>
-              <kbd className="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-mono font-bold rounded-md bg-white dark:bg-slate-800 text-slate-400 border border-slate-200 dark:border-slate-700 shadow-2xs">
+              <kbd className="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-mono font-bold rounded-md bg-white dark:bg-slate-800 text-slate-400 border border-slate-200 dark:border-slate-700 shadow-sm">
                 ⌘K
               </kbd>
             </button>
@@ -221,10 +204,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {/* CTA Retour au Site Vitrine */}
             <Link
               href="/"
-              onClick={() => {
-                if (window.innerWidth < 1024) onClose();
-              }}
-              className="w-full flex items-center justify-between px-3 py-2 text-xs text-brand-700 dark:text-brand-300 bg-brand-50/70 hover:bg-brand-100/70 dark:bg-brand-950/40 dark:hover:bg-brand-950/70 border border-brand-200/80 dark:border-brand-900/50 rounded-xl font-bold transition-all group shadow-2xs"
+              onClick={closeOnMobile}
+              className="w-full flex items-center justify-between px-3 py-2 text-xs text-brand-700 dark:text-brand-300 bg-brand-50/70 hover:bg-brand-100/70 dark:bg-brand-950/40 dark:hover:bg-brand-950/70 border border-brand-200/80 dark:border-brand-900/50 rounded-xl font-bold transition-all group shadow-sm"
               title="Retourner au site vitrine / Landing Page"
             >
               <div className="flex items-center gap-2">
@@ -250,12 +231,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <Link
                     key={item.label}
                     href={item.href}
-                    onClick={() => {
-                      if (window.innerWidth < 1024) onClose();
-                    }}
+                    onClick={closeOnMobile}
                     className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all group ${
                       isActive
-                        ? 'bg-slate-100/90 dark:bg-slate-800/80 text-slate-900 dark:text-white shadow-2xs border border-slate-200/60 dark:border-slate-700/60'
+                        ? 'bg-slate-100/90 dark:bg-slate-800/80 text-slate-900 dark:text-white shadow-sm border border-slate-200/60 dark:border-slate-700/60'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/40'
                     }`}
                   >
@@ -283,42 +262,47 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Bottom Section: Help, Settings, Dark Mode, Profile */}
         <div className="p-4 border-t border-slate-100 dark:border-slate-800/80 space-y-2">
-          {/* App Android Google Play */}
-          <a
-            href="https://play.google.com/store/apps/details?id=com.omegafacture.billing"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="w-full flex items-center justify-between px-3.5 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors group"
-            title="Installer l'application officielle OMEGA FACTURE sur Google Play"
-          >
-            <div className="flex items-center gap-3">
-              <Smartphone className="w-4 h-4 text-emerald-500 group-hover:scale-110 transition-transform" />
-              <span>App Android</span>
-            </div>
-            <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60">
-              Play Store
-            </span>
-          </a>
+          {/* App Android Google Play (masqué dans l'application Android native) */}
+          {!isAndroidApp && (
+            <a
+              href="https://play.google.com/store/apps/details?id=com.omegafacture.billing"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={closeOnMobile}
+              className="w-full flex items-center justify-between px-3.5 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors group"
+              title="Installer l'application officielle OMEGA FACTURE sur Google Play"
+            >
+              <div className="flex items-center gap-3">
+                <Smartphone className="w-4 h-4 text-emerald-500 group-hover:scale-110 transition-transform" />
+                <span>App Android</span>
+              </div>
+              <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60">
+                Play Store
+              </span>
+            </a>
+          )}
 
           {/* Help & Support */}
           <Link
             href="/support"
+            onClick={closeOnMobile}
             className="w-full flex items-center gap-3 px-3.5 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
           >
             <HelpCircle className="w-4 h-4 text-slate-400" />
-            <span>Aide & Support</span>
+            <span>Aide &amp; Support</span>
           </Link>
 
           {/* Settings */}
           <Link
             href="/settings"
+            onClick={closeOnMobile}
             className="w-full flex items-center gap-3 px-3.5 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
           >
             <Settings className="w-4 h-4 text-slate-400" />
             <span>Paramètres</span>
           </Link>
 
-          {/* Dark Mode Toggle Switch (from screenshot) */}
+          {/* Dark Mode Toggle Switch */}
           <div className="flex items-center justify-between px-3.5 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-400">
             <div className="flex items-center gap-3">
               {isDark ? (
@@ -329,12 +313,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span>Mode Sombre</span>
             </div>
             <button
+              type="button"
               onClick={toggleDarkMode}
               className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
                 isDark ? 'bg-brand-600' : 'bg-slate-200 dark:bg-slate-700'
               }`}
               role="switch"
               aria-checked={isDark}
+              aria-label="Activer ou désactiver le mode sombre"
             >
               <span
                 className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
@@ -344,83 +330,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </div>
 
-          {/* User Profile Card (Interactive Auth Switcher) */}
-          <div className="pt-2 relative" ref={profileMenuRef}>
-            {/* Popover Dropdown (when connected and clicked) */}
-            {profileMenuOpen && isAuthenticated && currentUser && (
-              <div className="absolute bottom-full mb-2 left-0 right-0 bg-white dark:bg-[#111622] rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl p-3.5 z-50 animate-in fade-in zoom-in-95 duration-150 space-y-3">
-                {/* User info header */}
-                <div className="flex items-center gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
-                  <div className="w-10 h-10 rounded-full overflow-hidden bg-brand-100 dark:bg-brand-900/40 border border-slate-200 dark:border-slate-700 shrink-0">
-                    <img
-                      src={currentUser.avatar}
-                      alt={currentUser.name}
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                  <div className="truncate text-left flex-1">
-                    <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                      {currentUser.name}
-                    </div>
-                    <div className="text-[11px] text-slate-400 truncate">
-                      {currentUser.email}
-                    </div>
-                    <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.2 mt-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-bold border border-emerald-200/60">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                      Connecté ({currentUser.role})
-                    </span>
-                  </div>
-                </div>
-
-                {/* Company Organization */}
-                <div className="px-2 py-1 bg-slate-50 dark:bg-slate-900/60 rounded-xl text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5">
-                  <div className="font-semibold text-slate-700 dark:text-slate-200">
-                    {currentUser.organization}
-                  </div>
-                  <div className="text-[10px] font-mono text-slate-400">
-                    IFU 1201837492811 • Cotonou, Bénin
-                  </div>
-                </div>
-
-                {/* Quick links */}
-                <div className="space-y-1">
-                  <Link
-                    href="/settings"
-                    onClick={() => setProfileMenuOpen(false)}
-                    className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                  >
-                    <Settings className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Gérer mon profil & entreprise</span>
-                  </Link>
-
-                  <Link
-                    href="/support"
-                    onClick={() => setProfileMenuOpen(false)}
-                    className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                  >
-                    <HelpCircle className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Assistance technique</span>
-                  </Link>
-                </div>
-
-                {/* Log out button */}
-                <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    disabled={loggingOut}
-                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 active:scale-98 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-                  >
-                    <div className="flex items-center gap-2">
-                      <LogOut className="w-4 h-4 text-rose-600 dark:text-rose-400" />
-                      <span>{loggingOut ? 'Déconnexion...' : 'Se déconnecter'}</span>
-                    </div>
-                    <span className="text-[10px] text-rose-400 dark:text-rose-500 font-normal">Quitter</span>
-                  </button>
-                </div>
-              </div>
-            )}
-
+          {/* User Profile Card */}
+          <div className="pt-2 relative">
             {/* Subscription status if Free plan */}
             {mounted && isAuthenticated && userPlan === 'free' && (
               <div className="mb-2 p-2.5 rounded-2xl bg-gradient-to-r from-amber-500/10 via-amber-400/5 to-orange-500/10 border border-amber-300/40 dark:border-amber-800/40 text-left">
@@ -429,7 +340,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     Plan Gratuit
                   </span>
                   <span className="text-[10px] font-bold text-amber-800 dark:text-amber-300">
-                    {realInvoicesCount}/5 factures
+                    {realInvoicesCount}/5 ce mois
                   </span>
                 </div>
                 <div className="w-full h-1.5 bg-amber-200/60 dark:bg-amber-950/80 rounded-full overflow-hidden mb-2">
@@ -440,8 +351,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => openUpgradeModal('pro')}
-                  className="w-full py-1 px-2 rounded-lg bg-amber-500 hover:bg-amber-600 active:scale-95 text-slate-950 font-bold text-[10px] shadow-xs transition-all flex items-center justify-center gap-1 cursor-pointer"
+                  onClick={() => {
+                    closeOnMobile();
+                    openUpgradeModal('pro');
+                  }}
+                  className="w-full py-1 px-2 rounded-lg bg-amber-500 hover:bg-amber-600 active:scale-95 text-slate-950 font-bold text-[10px] shadow-sm transition-all flex items-center justify-center gap-1 cursor-pointer"
                 >
                   <Sparkles className="w-3 h-3" />
                   <span>Passer à Pro (5 000 F)</span>
@@ -461,8 +375,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             ) : isAuthenticated && currentUser ? (
               <div className="flex items-center gap-1.5">
                 <div
-                  onClick={() => setSessionModalOpen(true)}
-                  className="flex-1 flex items-center justify-between p-2 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/60 hover:bg-slate-100/70 dark:hover:bg-slate-800/60 transition-colors cursor-pointer group active:scale-98 min-w-0"
+                  onClick={() => {
+                    closeOnMobile();
+                    setSessionModalOpen(true);
+                  }}
+                  className="flex-1 flex items-center justify-between p-2 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/60 hover:bg-slate-100/70 dark:hover:bg-slate-800/60 transition-colors cursor-pointer group active:scale-[0.98] min-w-0"
                   title="Cliquer pour afficher ma photo, mon prénom et mes informations de session"
                 >
                   <div className="flex items-center gap-2.5 overflow-hidden min-w-0">
@@ -502,11 +419,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="space-y-2">
                 <Link
                   href="/login"
-                  className="w-full flex items-center justify-between p-2 rounded-2xl border border-brand-200 dark:border-brand-800 bg-brand-50/60 dark:bg-brand-950/30 hover:bg-brand-100/70 dark:hover:bg-brand-900/40 transition-colors cursor-pointer group active:scale-98"
+                  onClick={closeOnMobile}
+                  className="w-full flex items-center justify-between p-2 rounded-2xl border border-brand-200 dark:border-brand-800 bg-brand-50/60 dark:bg-brand-950/30 hover:bg-brand-100/70 dark:hover:bg-brand-900/40 transition-colors cursor-pointer group active:scale-[0.98]"
                   title="Cliquer pour vous connecter à votre compte"
                 >
                   <div className="flex items-center gap-2.5 overflow-hidden">
-                    <div className="w-8 h-8 rounded-full bg-brand-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
+                    <div className="w-8 h-8 rounded-full bg-brand-600 text-white flex items-center justify-center shrink-0 shadow-sm">
                       <LogIn className="w-4 h-4" />
                     </div>
                     <div className="truncate text-left">
@@ -523,6 +441,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                 <Link
                   href="/register"
+                  onClick={closeOnMobile}
                   className="w-full py-1.5 px-2 rounded-xl text-center text-[11px] font-bold text-brand-600 dark:text-brand-400 hover:underline cursor-pointer block"
                 >
                   Nouveau ? Créer un compte →
@@ -533,7 +452,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       </aside>
 
-      {/* Global Auth Modal (Login / Register / Forgot Password) */}
+      {/* Global Auth Modal */}
       <AuthModal
         isOpen={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
@@ -546,7 +465,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Centered Toast Dialog */}
       {authToast && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-xs animate-in fade-in duration-150">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-sm animate-in fade-in duration-150">
           <div className="relative w-full max-w-sm bg-white dark:bg-[#111622] rounded-3xl p-6 text-center shadow-2xl border border-slate-200 dark:border-slate-800 animate-in zoom-in-95 duration-200 flex flex-col items-center">
             <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-400 flex items-center justify-center mb-4 ring-8 ring-emerald-500/10">
               <Check className="w-7 h-7 stroke-[2.5]" />
@@ -560,9 +479,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               type="button"
               onClick={() => setAuthToast(null)}
-              className="mt-5 w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-98 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition-all cursor-pointer"
+              className="mt-5 w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition-all cursor-pointer"
             >
-              D'accord
+              D&apos;accord
             </button>
           </div>
         </div>

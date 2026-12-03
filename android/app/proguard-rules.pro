@@ -2,16 +2,17 @@
 # RÈGLES PROGUARD / R8 POUR OMEGA FACTURE (CAPACITOR 6 & GOOGLE PLAY OPTIMIZATION)
 # ==============================================================================
 
-# 1. Préservation du pont JavaScript / WebView de Capacitor (indispensable)
+# 1. Préservation du pont JavaScript / WebView de Capacitor et OmegaNative
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
 
-# 2. Préservation des classes Bridge et Plugins de Capacitor
+# 2. Préservation des classes Bridge, Plugins et MainActivity (et ses classes internes)
 -keep public class com.getcapacitor.** { *; }
 -keep public class * extends com.getcapacitor.Plugin { *; }
 -keep public class * extends com.getcapacitor.BridgeActivity { *; }
 -keep public class com.omegafacture.billing.MainActivity { *; }
+-keep class com.omegafacture.billing.MainActivity$* { *; }
 
 # 3. Préservation des annotations Capacitor v3+
 -keep @com.getcapacitor.annotation.CapacitorPlugin public class * {
@@ -31,23 +32,19 @@
     public <fields>;
 }
 
-# 5. Google Play Billing Client (Achats In-App & Abonnements)
--keep class com.android.billingclient.** { *; }
--keep interface com.android.billingclient.** { *; }
-
-# 6. Méthodes natives JNI
+# 5. Méthodes natives JNI
 -keepclasseswithmembernames class * {
     native <methods>;
 }
 
-# 7. Préservation des numéros de ligne et fichiers sources pour Google Play Console
+# 6. Préservation des numéros de ligne et fichiers sources pour Google Play Console
 # Permet à Google Play Console de dé-obfusquer les traces de pile (Crashlytics / Play Vitals)
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
-# 8. Préservation des annotations et métadonnées
+# 7. Préservation des annotations et métadonnées
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 
-# 9. Supprimer les avertissements de dépendances manquantes non critiques
+# 8. Supprimer les avertissements de dépendances manquantes non critiques
 -dontwarn com.getcapacitor.**
 -dontwarn org.apache.cordova.**

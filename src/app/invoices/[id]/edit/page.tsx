@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter, useParams } from 'next/navigation';
 import { Sidebar } from '@/components/layout/Sidebar';
@@ -26,9 +26,15 @@ import {
   Menu,
   Globe,
   Check,
+  Lock,
 } from 'lucide-react';
 import { useInvoices } from '@/lib/store/invoice-context';
-import { calculateInvoiceTotals, LineItemInput } from '@/lib/invoice/calc';
+import {
+  calculateInvoiceTotals,
+  isDecimalCurrency,
+  roundByCurrency,
+  LineItemInput,
+} from '@/lib/invoice/calc';
 import { formatFCFA, formatDateFR } from '@/lib/money/format';
 import { NewClientModal } from '@/components/clients/NewClientModal';
 import { DocumentKind } from '@/lib/types';
@@ -60,12 +66,16 @@ export default function EditInvoicePage() {
   } = useInvoices();
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [showPreview, setShowPreview] = useState(true);
+  const [showPreview, setShowPreview] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
   const [isClientModalOpen, setIsClientModalOpen] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showConvertModal, setShowConvertModal] = useState(false);
   const [documentKind, setDocumentKind] = useState<DocumentKind>('invoice');
   const [docStatus, setDocStatus] = useState<import('@/lib/types').InvoiceStatus>('draft');
+  const [docAmountPaid, setDocAmountPaid] = useState<number>(0);
+  const initializedInvoiceIdRef = useRef<string | null>(null);
 
   // Form states
   const [sellerName, setSellerName] = useState(() => currentUser?.organization || currentUser?.name || 'Mon Entreprise');
@@ -124,11 +134,21 @@ export default function EditInvoicePage() {
     );
   };
 
-  // Load existing invoice data
+  // Charger la facture existante UNE SEULE FOIS par ID (évite d'écraser la saisie lors du sync 60s)
+  const liveInvoice = invoiceId ? getInvoice(invoiceId) : undefined;
+  const isLockedOhada =
+    documentKind !== 'quote' &&
+    (docStatus === 'paid' ||
+      docAmountPaid > 0 ||
+      liveInvoice?.status === 'paid' ||
+      (liveInvoice?.amountPaid || 0) > 0);
+
   useEffect(() => {
     if (!invoiceId) return;
+    if (initializedInvoiceIdRef.current === invoiceId) return;
     const inv = getInvoice(invoiceId);
     if (inv) {
+      initializedInvoiceIdRef.current = invoiceId;
       if (inv.documentKind) {
         setDocumentKind(inv.documentKind);
       } else if (inv.number.startsWith('DEV-')) {
@@ -137,11 +157,12 @@ export default function EditInvoicePage() {
         setDocumentKind('invoice');
       }
       setDocStatus(inv.status);
+      setDocAmountPaid(inv.amountPaid || 0);
       setSelectedClientId(inv.clientId || inv.client.id);
       setIssueDate(inv.issueDate);
       setDueDate(inv.dueDate);
       setInvoiceNumber(inv.number);
-      setCurrency(inv.currency === 'XOF' ? 'FCFA' : inv.currency);
+      setCurrency(inv.currency === 'XOF' ? 'FCFA' : inv.currency || 'FCFA');
 
       const invClient = clients.find((c) => c.id === (inv.clientId || inv.client.id)) || inv.client;
       const initialCountry = invClient?.country || userCountry || 'Bénin';
@@ -151,7 +172,7 @@ export default function EditInvoicePage() {
       if (activeVat !== undefined) {
         setGlobalVatRate(activeVat);
       } else {
-        setGlobalVatRate(getCountryStandardVatRate(initialCountry));
+        setGlobalVatRate(inv.items.length > 0 ? inv.items[0].vatRate ?? 0 : getCountryStandardVatRate(initialCountry));
       }
 
       setItems(
@@ -166,6 +187,9 @@ export default function EditInvoicePage() {
       if (inv.discount && inv.discount > 0) {
         setHasDiscount(true);
         setDiscountAmount(inv.discount);
+      } else {
+        setHasDiscount(false);
+        setDiscountAmount(0);
       }
       if (inv.sellerName) setSellerName(inv.sellerName);
       else if (currentUser?.organization) setSellerName(currentUser.organization);
@@ -176,12 +200,23 @@ export default function EditInvoicePage() {
   }, [invoiceId, getInvoice, clients, userCountry, currentUser]);
 
   const currentClient = useMemo(() => {
-    return clients.find((c) => c.id === selectedClientId) || clients[0];
-  }, [clients, selectedClientId]);
+    return clients.find((c) => c.id === selectedClientId) || liveInvoice?.client || clients[0];
+  }, [clients, selectedClientId, liveInvoice]);
 
   const totals = useMemo(() => {
-    return calculateInvoiceTotals(items, hasDiscount ? discountAmount : 0);
-  }, [items, hasDiscount, discountAmount]);
+    return calculateInvoiceTotals(items, hasDiscount ? discountAmount : 0, docAmountPaid, currency);
+  }, [items, hasDiscount, discountAmount, docAmountPaid, currency]);
+
+  const allowDecimals = isDecimalCurrency(currency);
+
+  const notifyLockedOhada = () => {
+    showToast({
+      title: 'Facture soldée : verrouillée (conformité OHADA)',
+      message: `La facture ${invoiceNumber} comporte déjà un règlement et ne peut être ni modifiée, ni repassée en brouillon, ni supprimée.`,
+      kind: 'warning',
+      duration: 4500,
+    });
+  };
 
   const handleAddItem = () => {
     const fallbackVat = globalVatRate !== undefined ? globalVatRate : getCountryStandardVatRate(selectedTaxCountry);
@@ -212,6 +247,10 @@ export default function EditInvoicePage() {
 
   const handleSaveDraft = () => {
     if (!invoiceId) return;
+    if (isLockedOhada) {
+      notifyLockedOhada();
+      return;
+    }
     updateInvoice(invoiceId, {
       clientId: selectedClientId,
       client: currentClient,
@@ -234,7 +273,7 @@ export default function EditInvoicePage() {
         unitPrice: it.unitPrice,
         discountPct: it.discountPct || 0,
         vatRate: it.vatRate,
-        total: Math.round(it.quantity * it.unitPrice * (1 - (it.discountPct || 0) / 100)),
+        total: roundByCurrency(it.quantity * it.unitPrice * (1 - (it.discountPct || 0) / 100), currency),
       })),
       status: documentKind === 'quote' ? (docStatus === 'draft' ? 'draft' : 'sent') : 'draft',
     });
@@ -252,6 +291,10 @@ export default function EditInvoicePage() {
 
   const handleFinalizeAndSend = () => {
     if (!invoiceId) return;
+    if (isLockedOhada) {
+      notifyLockedOhada();
+      return;
+    }
     updateInvoice(invoiceId, {
       clientId: selectedClientId,
       client: currentClient,
@@ -274,7 +317,7 @@ export default function EditInvoicePage() {
         unitPrice: it.unitPrice,
         discountPct: it.discountPct || 0,
         vatRate: it.vatRate,
-        total: Math.round(it.quantity * it.unitPrice * (1 - (it.discountPct || 0) / 100)),
+        total: roundByCurrency(it.quantity * it.unitPrice * (1 - (it.discountPct || 0) / 100), currency),
       })),
       status: 'sent',
     });
@@ -292,6 +335,11 @@ export default function EditInvoicePage() {
 
   const handleConfirmDelete = () => {
     if (!invoiceId) return;
+    if (isLockedOhada) {
+      setShowDeleteModal(false);
+      notifyLockedOhada();
+      return;
+    }
     deleteInvoice(invoiceId);
     setShowDeleteModal(false);
     router.push('/invoices');
@@ -319,7 +367,7 @@ export default function EditInvoicePage() {
         unitPrice: it.unitPrice,
         discountPct: it.discountPct || 0,
         vatRate: it.vatRate,
-        total: Math.round(it.quantity * it.unitPrice * (1 - (it.discountPct || 0) / 100)),
+        total: roundByCurrency(it.quantity * it.unitPrice * (1 - (it.discountPct || 0) / 100), currency),
       })),
     });
     setShowConvertModal(false);
@@ -338,8 +386,8 @@ export default function EditInvoicePage() {
     <div className="min-h-screen bg-[#F8F9FA] dark:bg-[#070a0f] flex flex-col">
       <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} activePath="/invoices" />
 
-      <div className="lg:pl-72 flex flex-col flex-1">
-        <header className="sticky top-0 z-30 h-16 bg-white/80 dark:bg-[#0c1017]/80 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 px-4 sm:px-8 flex items-center justify-between">
+      <div className="lg:pl-72 flex flex-col flex-1 min-w-0 w-full overflow-x-hidden">
+        <header className="sticky top-0 z-30 min-h-[4rem] pt-[env(safe-area-inset-top)] bg-white/80 dark:bg-[#0c1017]/80 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 px-4 sm:px-8 flex items-center justify-between">
           <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm min-w-0">
             <button
               type="button"
@@ -374,15 +422,25 @@ export default function EditInvoicePage() {
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => setShowDeleteModal(true)}
-              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-colors active:scale-95 cursor-pointer"
-              title={`Supprimer ${documentKind === 'quote' ? 'ce devis' : 'cette facture'}`}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Supprimer</span>
-            </button>
+            {isLockedOhada ? (
+              <span
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-xs font-semibold"
+                title="Facture soldée : verrouillée (conformité OHADA)"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Verrouillée OHADA</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowDeleteModal(true)}
+                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-colors active:scale-95 cursor-pointer"
+                title={`Supprimer ${documentKind === 'quote' ? 'ce devis' : 'cette facture'}`}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Supprimer</span>
+              </button>
+            )}
 
             <span className="text-xs font-medium text-slate-600 dark:text-slate-400 hidden lg:inline ml-1">
               Aperçu
@@ -416,34 +474,56 @@ export default function EditInvoicePage() {
         </header>
 
         <main className="flex-1 p-3.5 sm:p-6 lg:p-8 max-w-[1600px] w-full mx-auto min-w-0">
-          {/* Alert: Editing Draft or Issued Quote */}
-          <div className="mb-6 p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex items-center justify-between">
-            <div className="flex items-center gap-3 text-xs sm:text-sm text-amber-800 dark:text-amber-200">
-              <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
-              <span>
-                {documentKind === 'quote' ? (
-                  docStatus === 'sent' ? (
-                    <>Vous modifiez actuellement le <strong>Devis émis {invoiceNumber}</strong>. Vos ajustements seront appliqués directement.</>
+          {/* Alert: OHADA Lock vs Editing Draft or Issued Quote */}
+          {isLockedOhada ? (
+            <div className="mb-6 p-4 sm:p-5 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border-2 border-rose-300 dark:border-rose-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start sm:items-center gap-3 text-xs sm:text-sm text-rose-900 dark:text-rose-200">
+                <div className="w-9 h-9 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+                  <Lock className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="font-extrabold">Facture soldée : verrouillée (conformité OHADA)</div>
+                  <p className="text-xs text-rose-700 dark:text-rose-300 mt-0.5">
+                    La facture <strong>{invoiceNumber}</strong> comporte déjà un encaissement ({formatFCFA(docAmountPaid, currency)}). Conformément aux règles d&apos;inaltérabilité comptable SYSCOHADA, elle ne peut être ni modifiée, ni repassée en brouillon, ni supprimée.
+                  </p>
+                </div>
+              </div>
+              <Link
+                href="/invoices"
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shrink-0 text-center"
+              >
+                Retour aux factures
+              </Link>
+            </div>
+          ) : (
+            <div className="mb-6 p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex items-center justify-between">
+              <div className="flex items-center gap-3 text-xs sm:text-sm text-amber-800 dark:text-amber-200">
+                <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
+                <span>
+                  {documentKind === 'quote' ? (
+                    docStatus === 'sent' ? (
+                      <>Vous modifiez actuellement le <strong>Devis émis {invoiceNumber}</strong>. Vos ajustements seront appliqués directement.</>
+                    ) : (
+                      <>Vous modifiez actuellement le <strong>brouillon de devis {invoiceNumber}</strong>.</>
+                    )
                   ) : (
-                    <>Vous modifiez actuellement le <strong>brouillon de devis {invoiceNumber}</strong>.</>
-                  )
-                ) : (
-                  <>Vous modifiez actuellement le <strong>brouillon {invoiceNumber}</strong>. Les modifications ne figeront le document que lors de son émission finale.</>
-                )}
+                    <>Vous modifiez actuellement le <strong>brouillon {invoiceNumber}</strong>. Les modifications ne figeront le document que lors de son émission finale.</>
+                  )}
+                </span>
+              </div>
+              <span className={`px-2.5 py-1 text-xs font-semibold rounded-full ${
+                documentKind === 'quote' && docStatus === 'sent'
+                  ? 'bg-purple-100 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-200'
+                  : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+              }`}>
+                {documentKind === 'quote' ? (docStatus === 'sent' ? 'Devis Émis' : 'Brouillon') : 'Brouillon'}
               </span>
             </div>
-            <span className={`px-2.5 py-1 text-xs font-semibold rounded-full ${
-              documentKind === 'quote' && docStatus === 'sent'
-                ? 'bg-purple-100 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-200'
-                : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
-            }`}>
-              {documentKind === 'quote' ? (docStatus === 'sent' ? 'Devis Émis' : 'Brouillon') : 'Brouillon'}
-            </span>
-          </div>
+          )}
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
             {/* Form Left Column */}
-            <div className={`${showPreview ? 'lg:col-span-7 xl:col-span-6' : 'lg:col-span-12'} space-y-6`}>
+            <fieldset disabled={isLockedOhada} className={`${showPreview ? 'lg:col-span-7 xl:col-span-6' : 'lg:col-span-12'} space-y-6 ${isLockedOhada ? 'opacity-65 pointer-events-none select-none' : ''}`}>
               <div className="bg-white dark:bg-[#111622] rounded-3xl border border-slate-200/80 dark:border-slate-800/80 p-6 shadow-card space-y-5">
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
                   <User className="w-4 h-4 text-brand-600" />
@@ -670,13 +750,17 @@ export default function EditInvoicePage() {
                       <div className="relative w-full">
                         <input
                           type="number"
-                          step="1"
+                          step={allowDecimals ? '0.01' : '1'}
                           min="0"
                           value={discountAmount === 0 ? '' : discountAmount}
                           placeholder="0"
                           onChange={(e) =>
                             setDiscountAmount(
-                              e.target.value === '' ? 0 : parseInt(e.target.value, 10) || 0
+                              e.target.value === ''
+                                ? 0
+                                : allowDecimals
+                                ? parseFloat(e.target.value) || 0
+                                : parseInt(e.target.value, 10) || 0
                             )
                           }
                           className="w-full pl-2.5 pr-14 py-1.5 text-xs sm:text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-right font-extrabold text-rose-600 focus:outline-none focus:ring-2 focus:ring-rose-500/20 shadow-xs"
@@ -715,8 +799,9 @@ export default function EditInvoicePage() {
 
                 <div className="space-y-3">
                   {items.map((item, index) => {
-                    const lineTotal = Math.round(
-                      (item.quantity || 0) * (item.unitPrice || 0) * (1 - (item.discountPct || 0) / 100)
+                    const lineTotal = roundByCurrency(
+                      (item.quantity || 0) * (item.unitPrice || 0) * (1 - (item.discountPct || 0) / 100),
+                      currency
                     );
                     return (
                       <div
@@ -783,10 +868,16 @@ export default function EditInvoicePage() {
                             <label className="text-[10px] text-slate-400 block mb-0.5">Prix ({currency})</label>
                             <input
                               type="number"
-                              step="1"
+                              step={allowDecimals ? '0.01' : '1'}
                               value={item.unitPrice}
                               onChange={(e) =>
-                                handleUpdateItem(index, 'unitPrice', parseInt(e.target.value, 10) || 0)
+                                handleUpdateItem(
+                                  index,
+                                  'unitPrice',
+                                  allowDecimals
+                                    ? parseFloat(e.target.value) || 0
+                                    : parseInt(e.target.value, 10) || 0
+                                )
                               }
                               className="w-full px-2 py-1.5 text-xs text-right font-bold bg-white dark:bg-[#111622] border border-slate-200 dark:border-slate-800 rounded-lg"
                             />
@@ -812,43 +903,45 @@ export default function EditInvoicePage() {
               </div>
 
               {/* Mobile Action Bar: Save & Finalize */}
-              <div className="flex sm:hidden items-center gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowDeleteModal(true)}
-                  className="min-w-[42px] min-h-[42px] flex items-center justify-center p-2.5 rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-300 text-xs font-bold shadow-2xs active:scale-95 shrink-0"
-                  title="Supprimer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-                {documentKind === 'quote' && (
+              {!isLockedOhada && (
+                <div className="flex sm:hidden items-center gap-2 pt-2">
                   <button
                     type="button"
-                    onClick={() => setShowConvertModal(true)}
-                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md active:scale-95 transition-all"
+                    onClick={() => setShowDeleteModal(true)}
+                    className="min-w-[42px] min-h-[42px] flex items-center justify-center p-2.5 rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-300 text-xs font-bold shadow-2xs active:scale-95 shrink-0"
+                    title="Supprimer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                  {documentKind === 'quote' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowConvertModal(true)}
+                      className="flex-1 flex items-center justify-center gap-1.5 px-3 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md active:scale-95 transition-all"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Facturer</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleSaveDraft}
+                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold shadow-2xs active:scale-95 transition-all"
+                  >
+                    <Save className="w-3.5 h-3.5 text-slate-500" />
+                    <span>{documentKind === 'quote' ? 'Enregistrer' : 'Sauvegarder'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleFinalizeAndSend}
+                    className="flex-1 flex items-center justify-center gap-1.5 px-4 py-3 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-md active:scale-95 transition-all"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>Facturer</span>
+                    <span>{documentKind === 'quote' ? 'Mettre à jour' : 'Émettre'}</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleSaveDraft}
-                  className="flex-1 flex items-center justify-center gap-1.5 px-3 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold shadow-2xs active:scale-95 transition-all"
-                >
-                  <Save className="w-3.5 h-3.5 text-slate-500" />
-                  <span>{documentKind === 'quote' ? 'Enregistrer' : 'Sauvegarder'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleFinalizeAndSend}
-                  className="flex-1 flex items-center justify-center gap-1.5 px-4 py-3 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-md active:scale-95 transition-all"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>{documentKind === 'quote' ? 'Mettre à jour' : 'Émettre'}</span>
-                </button>
-              </div>
-            </div>
+                </div>
+              )}
+            </fieldset>
 
             {/* Right Preview */}
             {showPreview && (
@@ -859,40 +952,49 @@ export default function EditInvoicePage() {
                   </span>
 
                   <div className="flex items-center gap-2">
-                    {documentKind === 'quote' && (
-                      <button
-                        type="button"
-                        onClick={() => setShowConvertModal(true)}
-                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-all cursor-pointer active:scale-95"
-                        title="Convertir ce devis en Facture émise"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                        <span>Facturer</span>
-                      </button>
+                    {isLockedOhada ? (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-xs font-bold border border-slate-200 dark:border-slate-700">
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>Facture soldée : verrouillée (conformité OHADA)</span>
+                      </span>
+                    ) : (
+                      <>
+                        {documentKind === 'quote' && (
+                          <button
+                            type="button"
+                            onClick={() => setShowConvertModal(true)}
+                            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-all cursor-pointer active:scale-95"
+                            title="Convertir ce devis en Facture émise"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>Facturer</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setShowDeleteModal(true)}
+                          className="flex items-center gap-1 px-2.5 py-2 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-300 text-xs font-bold hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-colors shadow-2xs cursor-pointer active:scale-95"
+                          title={`Supprimer ${documentKind === 'quote' ? 'ce devis' : 'cette facture'}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">Supprimer</span>
+                        </button>
+                        <button
+                          onClick={handleSaveDraft}
+                          className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-50 transition-colors shadow-2xs"
+                        >
+                          <Save className="w-3.5 h-3.5" />
+                          <span>{documentKind === 'quote' ? 'Enregistrer' : 'Sauvegarder'}</span>
+                        </button>
+                        <button
+                          onClick={handleFinalizeAndSend}
+                          className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-md transition-all"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>{documentKind === 'quote' ? 'Mettre à jour le Devis' : 'Émettre la facture'}</span>
+                        </button>
+                      </>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setShowDeleteModal(true)}
-                      className="flex items-center gap-1 px-2.5 py-2 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-300 text-xs font-bold hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-colors shadow-2xs cursor-pointer active:scale-95"
-                      title={`Supprimer ${documentKind === 'quote' ? 'ce devis' : 'cette facture'}`}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Supprimer</span>
-                    </button>
-                    <button
-                      onClick={handleSaveDraft}
-                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-50 transition-colors shadow-2xs"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                      <span>{documentKind === 'quote' ? 'Enregistrer' : 'Sauvegarder'}</span>
-                    </button>
-                    <button
-                      onClick={handleFinalizeAndSend}
-                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-md transition-all"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      <span>{documentKind === 'quote' ? 'Mettre à jour le Devis' : 'Émettre la facture'}</span>
-                    </button>
                   </div>
                 </div>
 
@@ -959,8 +1061,9 @@ export default function EditInvoicePage() {
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {items.map((it, idx) => {
-                          const itemTotal = Math.round(
-                            (it.quantity || 0) * (it.unitPrice || 0) * (1 - (it.discountPct || 0) / 100)
+                          const itemTotal = roundByCurrency(
+                            (it.quantity || 0) * (it.unitPrice || 0) * (1 - (it.discountPct || 0) / 100),
+                            currency
                           );
                           return (
                             <tr key={idx}>
@@ -977,21 +1080,38 @@ export default function EditInvoicePage() {
 
                   <div className="border-t border-slate-200 pt-4 space-y-1.5 text-right">
                     <div className="flex justify-between text-slate-600 text-xs">
-                      <span>Sous-total :</span>
+                      <span>Brut HT (Sous-total) :</span>
                       <span className="font-semibold text-slate-900">{formatFCFA(totals.subtotalHT, currency)}</span>
                     </div>
                     {totals.discountAmount > 0 && (
-                      <div className="flex justify-between text-rose-600 text-xs">
-                        <span>Remise :</span>
-                        <span className="font-semibold">- {formatFCFA(totals.discountAmount, currency)}</span>
+                      <>
+                        <div className="flex justify-between text-rose-600 text-xs">
+                          <span>Remise globale :</span>
+                          <span className="font-semibold">- {formatFCFA(totals.discountAmount, currency)}</span>
+                        </div>
+                        <div className="flex justify-between text-slate-800 text-xs font-semibold">
+                          <span>Net Commercial HT :</span>
+                          <span>{formatFCFA(totals.netHT, currency)}</span>
+                        </div>
+                      </>
+                    )}
+                    {totals.vatBreakdown.length > 0 ? (
+                      totals.vatBreakdown.map((v) => (
+                        <div key={v.rate} className="flex justify-between text-slate-600 text-xs">
+                          <span>
+                            {totals.vatBreakdown.length > 1
+                              ? `TVA ${v.rate}% (base ${formatFCFA(v.base, currency)}) :`
+                              : `TVA (${v.rate}%) :`}
+                          </span>
+                          <span className="font-semibold text-slate-900">{formatFCFA(v.vat, currency)}</span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="flex justify-between text-slate-600 text-xs">
+                        <span>TVA (0%) :</span>
+                        <span className="font-semibold text-slate-900">{formatFCFA(0, currency)}</span>
                       </div>
                     )}
-                    <div className="flex justify-between text-slate-600 text-xs">
-                      <span>
-                        TVA ({totals.vatAmount > 0 ? `${items.find((it) => (it.vatRate || 0) > 0)?.vatRate || globalVatRate}%` : '0% Exonéré'}) :
-                      </span>
-                      <span className="font-semibold text-slate-900">{formatFCFA(totals.vatAmount, currency)}</span>
-                    </div>
                     <div className="flex justify-between text-sm font-extrabold text-slate-900 border-t border-slate-200 pt-2">
                       <span>Total TTC :</span>
                       <span className="text-brand-600 text-base">{formatFCFA(totals.totalTTC, currency)}</span>
@@ -1075,7 +1195,7 @@ export default function EditInvoicePage() {
 
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               Ce devis pour <strong>{currentClient?.company || currentClient?.name}</strong> d'un montant de{' '}
-              <strong>{formatFCFA(totals.totalTTC)}</strong> va être transformé en <strong>Facture officielle</strong> avec attribution automatique d'un numéro séquentiel <code>FAC-2026-XXXX</code> et statut <strong>« Facture envoyée »</strong>.
+              <strong>{formatFCFA(totals.totalTTC, currency)}</strong> va être transformé en <strong>Facture officielle</strong> avec attribution automatique d'un numéro séquentiel <code>FAC-{new Date().getFullYear()}-XXXX</code> et statut <strong>« Facture envoyée »</strong>.
             </p>
             <p className="text-[11px] text-brand-600 dark:text-brand-400 font-semibold bg-brand-50 dark:bg-brand-950/40 p-2.5 rounded-xl border border-brand-200/60 dark:border-brand-800/60">
               💡 Le document sortira automatiquement de la liste des Devis pour intégrer la liste officielle de vos Factures.

@@ -56,7 +56,7 @@ export const HeroSection: React.FC = () => {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
         {/* Top Pill Tagline with Pulse */}
         <div className="flex justify-center mb-4">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white dark:bg-slate-900 border border-brand-200/90 dark:border-brand-800/80 text-brand-700 dark:text-brand-300 text-[11px] sm:text-xs font-bold shadow-xs">
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white dark:bg-slate-900 border border-brand-200/90 dark:border-brand-800/80 text-brand-700 dark:text-brand-300 text-[11px] sm:text-xs font-bold shadow-sm">
             <span className="relative flex h-2 w-2 shrink-0">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75"></span>
               <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
@@ -102,7 +102,7 @@ export const HeroSection: React.FC = () => {
           <a
             href="#visite"
             onClick={scrollToVisite}
-            className="secondary-cta-button inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full font-bold text-xs cursor-pointer group bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-all shadow-xs whitespace-nowrap"
+            className="secondary-cta-button inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full font-bold text-xs cursor-pointer group bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-all shadow-sm whitespace-nowrap"
           >
             <Play className="w-3 h-3 text-brand-600 fill-brand-600" />
             <span>Découvrir en images</span>
@@ -135,21 +135,33 @@ export const HeroSection: React.FC = () => {
             <img
               src="/images/professionals/aminata-kone.jpg"
               alt="Aminata Koné"
+              width={32}
+              height={32}
+              decoding="async"
               className="w-8 h-8 rounded-full object-cover ring-2 ring-white dark:ring-slate-900 shadow-sm"
             />
             <img
               src="/images/professionals/cheikh-ndiaye.jpg"
               alt="Cheikh Ndiaye"
+              width={32}
+              height={32}
+              decoding="async"
               className="w-8 h-8 rounded-full object-cover ring-2 ring-white dark:ring-slate-900 shadow-sm"
             />
             <img
               src="/images/professionals/fatima-diop.jpg"
               alt="Fatima Diop"
+              width={32}
+              height={32}
+              decoding="async"
               className="w-8 h-8 rounded-full object-cover ring-2 ring-white dark:ring-slate-900 shadow-sm"
             />
             <img
               src="/images/professionals/paul-etoo.jpg"
               alt="Paul-Alain Eto'o"
+              width={32}
+              height={32}
+              decoding="async"
               className="w-8 h-8 rounded-full object-cover ring-2 ring-white dark:ring-slate-900 shadow-sm"
             />
           </div>
@@ -168,7 +180,7 @@ export const HeroSection: React.FC = () => {
 
         {/* Ensemble Aperçu 3D / Simulateur — Réduit de moitié pour un rendu compact et pro */}
         <div className="flex items-center justify-center mb-4 scroll-mt-24" id="demo">
-          <div className="inline-flex p-1 rounded-xl bg-slate-200/75 dark:bg-slate-900/80 backdrop-blur-md border border-slate-300/60 dark:border-slate-800 shadow-xs">
+          <div className="inline-flex p-1 rounded-xl bg-slate-200/75 dark:bg-slate-900/80 backdrop-blur-md border border-slate-300/60 dark:border-slate-800 shadow-sm">
             <button
               onClick={() => setViewMode('preview')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition-all duration-200 cursor-pointer whitespace-nowrap ${
@@ -213,8 +225,8 @@ export const HeroSection: React.FC = () => {
                 </div>
                 <div className="flex items-center gap-1 text-emerald-400 font-bold whitespace-nowrap shrink-0">
                   <CheckCircle2 className="w-3 h-3 shrink-0" />
-                  <span className="hidden xs:inline">Fintech Pro • UEMOA</span>
-                  <span className="xs:hidden">UEMOA</span>
+                  <span className="hidden sm:inline">Fintech Pro • UEMOA</span>
+                  <span className="sm:hidden">UEMOA</span>
                 </div>
               </div>
 
@@ -223,6 +235,8 @@ export const HeroSection: React.FC = () => {
                 <img
                   src="/images/landing/hero-saas-showcase.jpg"
                   alt="Interface professionnelle Omega Facture en 3D"
+                  decoding="async"
+                  fetchPriority="high"
                   className="w-full h-auto object-cover transition-transform duration-500 group-hover:scale-[1.01]"
                 />
               </div>
@@ -244,7 +258,7 @@ export const HeroSection: React.FC = () => {
             {partnerLogos.map((partner, idx) => (
               <div
                 key={idx}
-                className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-bold shadow-2xs"
+                className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-bold shadow-sm"
               >
                 {partner.badge}
               </div>

@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">OMEGA FACTURE</string>
     <string name="title_activity_main">OMEGA FACTURE</string>
-    <string name="package_name">site.omegafacture.app</string>
-    <string name="custom_url_scheme">site.omegafacture.app</string>
+    <string name="package_name">com.omegafacture.billing</string>
+    <string name="custom_url_scheme">com.omegafacture.billing</string>
 </resources>

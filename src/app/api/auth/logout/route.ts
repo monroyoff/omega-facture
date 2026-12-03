@@ -27,6 +27,8 @@ export async function POST() {
           path: '/',
           maxAge: 0,
           expires: new Date(0),
+          httpOnly: true,
+          secure: process.env.NODE_ENV === 'production',
           sameSite: 'lax',
         });
       }

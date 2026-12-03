@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState, useMemo } from 'react';
+import React, { useRef, useState, useMemo, useEffect } from 'react';
 import {
   X,
   FileText,
@@ -14,16 +14,12 @@ import {
   Smartphone,
   Landmark,
   Banknote,
-  Calendar,
-  Clock,
   Sparkles,
-  ArrowRight,
 } from 'lucide-react';
 import { formatFCFA, formatDateFR } from '@/lib/money/format';
-import { useInvoices } from '@/lib/store/invoice-context';
-import jsPDF from 'jspdf';
-import { PaymentRecord } from '@/lib/store/invoice-context';
+import { useInvoices, PaymentRecord } from '@/lib/store/invoice-context';
 import { downloadCSV } from '@/lib/export/csv-export';
+import { findUemoaCountry } from '@/lib/tax/uemoa-tax';
 
 function safeRoundRect(
   ctx: CanvasRenderingContext2D,
@@ -50,24 +46,32 @@ function safeRoundRect(
   ctx.closePath();
 }
 
+export type PaymentExportFormat = 'preview' | 'pdf' | 'csv' | 'png' | 'print';
+
 interface ExportPaymentsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  initialFormat?: PaymentExportFormat;
 }
 
 export const ExportPaymentsModal: React.FC<ExportPaymentsModalProps> = ({
   isOpen,
   onClose,
+  initialFormat = 'preview',
 }) => {
-  const { payments = [], periodPayments = [], periodLabel, selectedPeriod, setSelectedPeriod, currentUser } = useInvoices();
+  const { payments = [], periodPayments = [], periodLabel, currentUser } = useInvoices();
   const [successToast, setSuccessToast] = useState<string | null>(null);
   const [exportScope, setExportScope] = useState<'period' | 'all'>('period');
+  const [selectedFormat, setSelectedFormat] = useState<PaymentExportFormat>(initialFormat);
+  const autoTriggeredRef = useRef<boolean>(false);
   const printRef = useRef<HTMLDivElement>(null);
 
+  const currentYear = new Date().getFullYear();
+  const countryProfile = findUemoaCountry(currentUser?.country || 'Bénin');
   const companyName = currentUser?.organization || currentUser?.name || 'Mon Entreprise';
   const signatoryName = currentUser?.signatoryName || currentUser?.name || companyName || 'La Direction';
-  const companyTaxId = currentUser?.ifu ? `IFU : ${currentUser.ifu}` : '';
-  const companyAddress = currentUser?.address || (currentUser?.country ? `${currentUser.country}` : 'Zone UEMOA');
+  const companyTaxId = currentUser?.ifu ? `${countryProfile.code === 'FR' ? 'SIREN / TVA' : countryProfile.code === 'BE' ? 'BCE / TVA' : 'IFU'} : ${currentUser.ifu}` : '';
+  const companyAddress = currentUser?.address || currentUser?.country || '';
 
   // Active payments to export based on scope
   const activeList: PaymentRecord[] = useMemo(() => {
@@ -89,7 +93,14 @@ export const ExportPaymentsModal: React.FC<ExportPaymentsModalProps> = ({
     [activeList]
   );
   const totalCheck = useMemo(
-    () => activeList.filter((p) => p.method === 'check').reduce((acc, p) => acc + p.amount, 0),
+    () =>
+      activeList
+        .filter(
+          (p) =>
+            p.method === 'check' ||
+            (p.method !== 'mobile_money' && p.method !== 'bank_transfer' && p.method !== 'cash')
+        )
+        .reduce((acc, p) => acc + p.amount, 0),
     [activeList]
   );
 
@@ -166,7 +177,7 @@ export const ExportPaymentsModal: React.FC<ExportPaymentsModalProps> = ({
     ctx.fillText(`Émetteur : ${companyName}`, 60, 184);
     ctx.font = '13px system-ui, sans-serif';
     ctx.fillText(`${companyTaxId ? `${companyTaxId} • ` : ''}${companyAddress}`, 420, 184);
-    ctx.fillText(`Périmètre : ${exportScope === 'period' ? periodLabel : 'Toutes les transactions (Exercice 2026)'}`, 780, 184);
+    ctx.fillText(`Périmètre : ${exportScope === 'period' ? periodLabel : `Toutes les transactions (Exercice ${currentYear})`}`, 780, 184);
 
     // 4 KPI Summary Cards
     const drawKpi = (x: number, y: number, w: number, h: number, title: string, amountStr: string, countStr: string, col: string) => {
@@ -256,16 +267,16 @@ export const ExportPaymentsModal: React.FC<ExportPaymentsModalProps> = ({
           pay.method === 'mobile_money'
             ? 'Mobile Money'
             : pay.method === 'bank_transfer'
-            ? 'Virement Bancaire'
-            : pay.method === 'cash'
-            ? 'Espèces'
-            : 'Chèque';
+              ? 'Virement Bancaire'
+              : pay.method === 'cash'
+                ? 'Espèces'
+                : 'Chèque';
         ctx.fillStyle =
           pay.method === 'mobile_money'
             ? '#d97706'
             : pay.method === 'bank_transfer'
-            ? '#2563eb'
-            : '#059669';
+              ? '#2563eb'
+              : '#059669';
         ctx.font = 'bold 11px system-ui, sans-serif';
         ctx.fillText(methodShort, 800, rowY + 25);
 
@@ -320,12 +331,13 @@ export const ExportPaymentsModal: React.FC<ExportPaymentsModalProps> = ({
     return canvas;
   };
 
-  // 1. PDF Export (using jsPDF)
-  const handleExportPDF = () => {
+  // 1. PDF Export (dynamic jsPDF + OmegaNative support)
+  const handleExportPDF = async () => {
     try {
       const canvas = drawPaymentsCanvas();
       if (!canvas) return;
 
+      const { default: jsPDF } = await import('jspdf');
       const imgData = canvas.toDataURL('image/jpeg', 0.95);
       const pdf = new jsPDF({
         orientation: 'portrait',
@@ -338,19 +350,28 @@ export const ExportPaymentsModal: React.FC<ExportPaymentsModalProps> = ({
       const safePeriod = (exportScope === 'period' ? periodLabel : 'annuel')
         .toLowerCase()
         .replace(/[^a-z0-9]/g, '_');
-      pdf.save(`registre_paiements_omega_${safePeriod}_${Date.now()}.pdf`);
+      const fileName = `registre_paiements_omega_${safePeriod}_${Date.now()}.pdf`;
+
+      const omegaNative = typeof window !== 'undefined' ? (window as any).OmegaNative : undefined;
+      if (omegaNative && typeof omegaNative.saveBase64File === 'function') {
+        const dataUri = pdf.output('datauristring');
+        const base64 = dataUri.includes(',') ? dataUri.split(',')[1] : dataUri;
+        omegaNative.saveBase64File(base64, fileName, 'application/pdf');
+      } else {
+        pdf.save(fileName);
+      }
 
       showToast('Bordereau officiel des paiements PDF téléchargé avec succès !');
     } catch (e) {
       console.error('[Export PDF] Erreur :', e);
-      window.print();
+      handlePrintDirect();
     }
   };
 
-  // 2. CSV / Excel Export with UTF-8 BOM
+  // 2. CSV / Excel Export with UTF-8 BOM & formula sanitization
   const handleExportCSV = () => {
     const csvRows: (string | number)[][] = [
-      ['Date', 'Reference_Transaction', 'Client', 'Numero_Facture', 'Mode_Paiement', 'Montant_FCFA'],
+      ['Date', 'Reference_Transaction', 'Client', 'Numero_Facture', 'Mode_Paiement', 'Montant'],
       ...activeList.map((pay) => [
         pay.date,
         pay.reference,
@@ -369,20 +390,31 @@ export const ExportPaymentsModal: React.FC<ExportPaymentsModalProps> = ({
     showToast('Fichier Excel / CSV téléchargé avec succès (compatible Excel & Sheets) !');
   };
 
-  // 3. PNG High-Resolution Image Export
+  // 3. PNG High-Resolution Image Export (OmegaNative first, then Blob download)
   const handleExportPNG = () => {
     try {
       const canvas = drawPaymentsCanvas();
       if (!canvas) return;
 
+      const safePeriod = (exportScope === 'period' ? periodLabel : 'annuel')
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '_');
+      const fileName = `synthese_paiements_omega_${safePeriod}_${Date.now()}.png`;
+
+      const omegaNative = typeof window !== 'undefined' ? (window as any).OmegaNative : undefined;
+      if (omegaNative && typeof omegaNative.saveBase64File === 'function') {
+        const dataUrl = canvas.toDataURL('image/png');
+        const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+        omegaNative.saveBase64File(base64, fileName, 'image/png');
+        showToast('Synthèse visuelle PNG haute résolution enregistrée !');
+        return;
+      }
+
       canvas.toBlob((blob) => {
         if (!blob) return;
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
-        const safePeriod = (exportScope === 'period' ? periodLabel : 'annuel')
-          .toLowerCase()
-          .replace(/[^a-z0-9]/g, '_');
-        link.download = `synthese_paiements_omega_${safePeriod}_${Date.now()}.png`;
+        link.download = fileName;
         link.href = url;
         document.body.appendChild(link);
         link.click();
@@ -396,10 +428,34 @@ export const ExportPaymentsModal: React.FC<ExportPaymentsModalProps> = ({
     }
   };
 
-  // 4. Direct Print
+  // 4. Direct Print (Android OmegaNative first, then window.print)
   const handlePrintDirect = () => {
+    const omegaNative = typeof window !== 'undefined' ? (window as any).OmegaNative : undefined;
+    if (omegaNative && typeof omegaNative.printCurrentPage === 'function') {
+      omegaNative.printCurrentPage(`OMEGA FACTURE - Paiements ${periodLabel}`);
+      return;
+    }
     window.print();
   };
+
+  // Déclenche automatiquement le format demandé lors de l'ouverture depuis le menu déroulant
+  useEffect(() => {
+    if (!isOpen) {
+      autoTriggeredRef.current = false;
+      return;
+    }
+    setSelectedFormat(initialFormat);
+    if (initialFormat && initialFormat !== 'preview' && !autoTriggeredRef.current) {
+      autoTriggeredRef.current = true;
+      const timer = setTimeout(() => {
+        if (initialFormat === 'pdf') void handleExportPDF();
+        else if (initialFormat === 'csv') handleExportCSV();
+        else if (initialFormat === 'png') handleExportPNG();
+        else if (initialFormat === 'print') handlePrintDirect();
+      }, 220);
+      return () => clearTimeout(timer);
+    }
+  }, [isOpen, initialFormat]);
 
   if (!isOpen) return null;
 
@@ -448,22 +504,20 @@ export const ExportPaymentsModal: React.FC<ExportPaymentsModalProps> = ({
             <button
               type="button"
               onClick={() => setExportScope('period')}
-              className={`px-3 py-1.5 rounded-lg transition-all ${
-                exportScope === 'period'
-                  ? 'bg-emerald-600 text-white shadow-2xs font-bold'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60'
-              }`}
+              className={`px-3 py-1.5 rounded-lg transition-all ${exportScope === 'period'
+                ? 'bg-emerald-600 text-white shadow-2xs font-bold'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+                }`}
             >
               Période active ({periodLabel})
             </button>
             <button
               type="button"
               onClick={() => setExportScope('all')}
-              className={`px-3 py-1.5 rounded-lg transition-all ${
-                exportScope === 'all'
-                  ? 'bg-emerald-600 text-white shadow-2xs font-bold'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60'
-              }`}
+              className={`px-3 py-1.5 rounded-lg transition-all ${exportScope === 'all'
+                ? 'bg-emerald-600 text-white shadow-2xs font-bold'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+                }`}
             >
               Toutes les transactions ({payments.length})
             </button>
@@ -474,8 +528,13 @@ export const ExportPaymentsModal: React.FC<ExportPaymentsModalProps> = ({
             {/* 1. PDF */}
             <button
               type="button"
-              onClick={handleExportPDF}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm shadow-rose-500/20 active:scale-95 transition-all cursor-pointer"
+              onClick={() => {
+                setSelectedFormat('pdf');
+                void handleExportPDF();
+              }}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm shadow-rose-500/20 active:scale-95 transition-all cursor-pointer ${
+                selectedFormat === 'pdf' ? 'ring-2 ring-rose-400 ring-offset-2 dark:ring-offset-slate-900' : ''
+              }`}
               title="Télécharger le bordereau officiel au format PDF"
             >
               <FileText className="w-4 h-4" />
@@ -485,8 +544,13 @@ export const ExportPaymentsModal: React.FC<ExportPaymentsModalProps> = ({
             {/* 2. Excel / CSV */}
             <button
               type="button"
-              onClick={handleExportCSV}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm shadow-emerald-500/20 active:scale-95 transition-all cursor-pointer"
+              onClick={() => {
+                setSelectedFormat('csv');
+                handleExportCSV();
+              }}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm shadow-emerald-500/20 active:scale-95 transition-all cursor-pointer ${
+                selectedFormat === 'csv' ? 'ring-2 ring-emerald-400 ring-offset-2 dark:ring-offset-slate-900' : ''
+              }`}
               title="Exporter dans un fichier compatible Excel / Google Sheets"
             >
               <FileSpreadsheet className="w-4 h-4" />
@@ -496,8 +560,13 @@ export const ExportPaymentsModal: React.FC<ExportPaymentsModalProps> = ({
             {/* 3. PNG Image */}
             <button
               type="button"
-              onClick={handleExportPNG}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold shadow-sm shadow-purple-500/20 active:scale-95 transition-all cursor-pointer"
+              onClick={() => {
+                setSelectedFormat('png');
+                handleExportPNG();
+              }}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold shadow-sm shadow-purple-500/20 active:scale-95 transition-all cursor-pointer ${
+                selectedFormat === 'png' ? 'ring-2 ring-purple-400 ring-offset-2 dark:ring-offset-slate-900' : ''
+              }`}
               title="Télécharger une image haute résolution pour partage WhatsApp / email"
             >
               <ImageIcon className="w-4 h-4" />
@@ -507,8 +576,13 @@ export const ExportPaymentsModal: React.FC<ExportPaymentsModalProps> = ({
             {/* 4. Print */}
             <button
               type="button"
-              onClick={handlePrintDirect}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold active:scale-95 transition-all cursor-pointer"
+              onClick={() => {
+                setSelectedFormat('print');
+                handlePrintDirect();
+              }}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold active:scale-95 transition-all cursor-pointer ${
+                selectedFormat === 'print' ? 'ring-2 ring-slate-400 ring-offset-2 dark:ring-offset-slate-900' : ''
+              }`}
               title="Imprimer directement le document A4"
             >
               <Printer className="w-4 h-4" />
@@ -557,7 +631,7 @@ export const ExportPaymentsModal: React.FC<ExportPaymentsModalProps> = ({
                   Registre des Encaissements
                 </h4>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Période : <span className="font-bold text-slate-800 dark:text-slate-200">{exportScope === 'period' ? periodLabel : 'Exercice Complet 2026'}</span>
+                  Période : <span className="font-bold text-slate-800 dark:text-slate-200">{exportScope === 'period' ? periodLabel : `Exercice Complet ${currentYear}`}</span>
                 </p>
                 <p className="text-[11px] text-slate-400">
                   Édité le {new Date().toLocaleDateString('fr-FR')}
@@ -609,13 +683,13 @@ export const ExportPaymentsModal: React.FC<ExportPaymentsModalProps> = ({
               {/* Espèces & Caisse */}
               <div className="p-4 rounded-xl bg-teal-50/60 dark:bg-teal-950/20 border border-teal-200/60 dark:border-teal-800/40">
                 <span className="text-[11px] font-bold text-teal-800 dark:text-teal-300 uppercase tracking-wider block mb-1">
-                  Espèces & Caisse
+                  Espèces, Chèques &amp; Autres
                 </span>
                 <div className="text-xl sm:text-2xl font-black text-teal-600 dark:text-teal-400">
                   {formatFCFA(totalCash + totalCheck)}
                 </div>
                 <span className="text-[11px] text-teal-700/80 dark:text-teal-400 mt-1 block font-medium">
-                  Caisse physique
+                  Caisse ({formatFCFA(totalCash)}) • Chèques ({formatFCFA(totalCheck)})
                 </span>
               </div>
             </div>

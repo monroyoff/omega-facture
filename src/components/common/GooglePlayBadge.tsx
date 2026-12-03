@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useId, useState } from 'react';
 
 interface GooglePlayBadgeProps {
   className?: string;
@@ -14,6 +14,24 @@ export const GooglePlayBadge: React.FC<GooglePlayBadgeProps> = ({
   className = '',
   variant = 'hero',
 }) => {
+  const uid = useId().replace(/:/g, '');
+  const [isAndroidApp, setIsAndroidApp] = useState(false);
+
+  useEffect(() => {
+    if (typeof navigator !== 'undefined' && navigator.userAgent.includes('OmegaFactureAndroid')) {
+      setIsAndroidApp(true);
+    }
+  }, []);
+
+  if (isAndroidApp) {
+    return null;
+  }
+
+  const grad1 = `${uid}-gp-grad1`;
+  const grad2 = `${uid}-gp-grad2`;
+  const grad3 = `${uid}-gp-grad3`;
+  const grad4 = `${uid}-gp-grad4`;
+
   return (
     <a
       href={PLAY_STORE_URL}
@@ -30,32 +48,33 @@ export const GooglePlayBadge: React.FC<GooglePlayBadgeProps> = ({
           : 'gap-3 px-4 py-2.5 rounded-2xl bg-slate-950 hover:bg-black text-white border border-slate-800 hover:border-slate-700 shadow-lg shadow-black/20 hover:shadow-xl'
       } ${className}`}
     >
-      {/* Icône Google Play authentique 4 couleurs */}
+      {/* Icône Google Play authentique 4 couleurs (IDs SVG uniques via useId) */}
       <svg
         className={`${variant === 'compact' ? 'w-3.5 h-3.5' : 'w-5 h-5 sm:w-6 sm:h-6'} shrink-0 transition-transform duration-200 group-hover:scale-110`}
         viewBox="0 0 24 24"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
       >
         <path
           d="M3.609 1.813A1.94 1.94 0 0 0 3 3.268v17.464c0 .565.228 1.08.609 1.455l.078.077 9.775-9.775v-.23L3.687 1.735l-.078.078Z"
-          fill="url(#gp_grad1)"
+          fill={`url(#${grad1})`}
         />
         <path
           d="m16.713 15.485-3.251-3.252v-.23l3.251-3.252.074.043 3.856 2.19c1.1.625 1.1 1.645 0 2.27l-3.856 2.188-.074.043Z"
-          fill="url(#gp_grad2)"
+          fill={`url(#${grad2})`}
         />
         <path
           d="m13.462 12.233-9.853 9.853c.361.383.948.435 1.603.063l11.577-6.577-3.327-3.339Z"
-          fill="url(#gp_grad3)"
+          fill={`url(#${grad3})`}
         />
         <path
           d="M13.462 12.003 16.79 8.664 5.212 2.087c-.655-.372-1.242-.32-1.603.063l9.853 9.853Z"
-          fill="url(#gp_grad4)"
+          fill={`url(#${grad4})`}
         />
         <defs>
           <linearGradient
-            id="gp_grad1"
+            id={grad1}
             x1="12.083"
             y1="2.721"
             x2="-2.012"
@@ -70,7 +89,7 @@ export const GooglePlayBadge: React.FC<GooglePlayBadgeProps> = ({
             <stop offset="1" stopColor="#00E3FF" />
           </linearGradient>
           <linearGradient
-            id="gp_grad2"
+            id={grad2}
             x1="20.893"
             y1="12.115"
             x2="2.775"
@@ -83,7 +102,7 @@ export const GooglePlayBadge: React.FC<GooglePlayBadgeProps> = ({
             <stop offset="1" stopColor="#FF9C00" />
           </linearGradient>
           <linearGradient
-            id="gp_grad3"
+            id={grad3}
             x1="14.945"
             y1="13.717"
             x2="-5.378"
@@ -94,7 +113,7 @@ export const GooglePlayBadge: React.FC<GooglePlayBadgeProps> = ({
             <stop offset="1" stopColor="#C31162" />
           </linearGradient>
           <linearGradient
-            id="gp_grad4"
+            id={grad4}
             x1="-1.684"
             y1="-5.632"
             x2="8.64"
@@ -129,4 +148,3 @@ export const GooglePlayBadge: React.FC<GooglePlayBadgeProps> = ({
     </a>
   );
 };
-

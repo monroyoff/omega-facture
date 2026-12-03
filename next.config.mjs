@@ -13,34 +13,81 @@ try {
   }
 } catch (e) {}
 
+const SECURITY_HEADERS = [
+  {
+    key: 'Strict-Transport-Security',
+    value: 'max-age=63072000; includeSubDomains; preload',
+  },
+  {
+    key: 'X-Content-Type-Options',
+    value: 'nosniff',
+  },
+  {
+    key: 'X-Frame-Options',
+    value: 'SAMEORIGIN',
+  },
+  {
+    key: 'Referrer-Policy',
+    value: 'strict-origin-when-cross-origin',
+  },
+  {
+    key: 'Permissions-Policy',
+    value: 'camera=(), microphone=(), geolocation=(), payment=(self)',
+  },
+  {
+    key: 'X-DNS-Prefetch-Control',
+    value: 'on',
+  },
+];
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  poweredByHeader: false,
+  images: {
+    formats: ['image/avif', 'image/webp'],
+  },
   env: {
     NEXT_PUBLIC_APP_VERSION: appVersion,
     NEXT_PUBLIC_BUILD_TIME: String(appBuildTime),
   },
   async headers() {
     return [
-      // 1. Pages HTML : jamais de cache agressif (sauf routes API gérant ETag/304)
+      // 0. En-têtes de sécurité HTTP globaux (toutes les routes)
       {
-        source: '/((?!_next/static|_next/image|api/sync|api/version|favicon.ico|icons|manifest.json).*)',
+        source: '/(.*)',
+        headers: SECURITY_HEADERS,
+      },
+      // 1. Assets visuels statiques : cache long terme immutable (protection quota bande passante Vercel)
+      {
+        source: '/images/:path*',
         headers: [
           {
             key: 'Cache-Control',
-            value: 'no-cache, no-store, must-revalidate',
-          },
-          {
-            key: 'Pragma',
-            value: 'no-cache',
-          },
-          {
-            key: 'Expires',
-            value: '0',
+            value: 'public, max-age=31536000, immutable',
           },
         ],
       },
-      // 2. Fichiers de validation Google Search Console
+      {
+        source: '/icons/:path*',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=31536000, immutable',
+          },
+        ],
+      },
+      // 2. Pages applicatives HTML : revalidation courte sans bloquer le cache assets
+      {
+        source: '/((?!_next/static|_next/image|images|icons|api/sync|api/version|favicon.ico|manifest.webmanifest|manifest.json|robots.txt|sitemap.xml|offline.html).*)',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'private, no-cache, must-revalidate',
+          },
+        ],
+      },
+      // 3. Fichiers de validation Google Search Console
       {
         source: '/google:hash*.html',
         headers: [
@@ -49,16 +96,12 @@ const nextConfig = {
             value: 'public, max-age=3600, must-revalidate',
           },
           {
-            key: 'X-Content-Type-Options',
-            value: 'nosniff',
-          },
-          {
             key: 'X-Robots-Tag',
             value: 'noindex, nofollow',
           },
         ],
       },
-      // 3. Digital Asset Links pour Android App Links (Google Play Store)
+      // 4. Digital Asset Links pour Android App Links (Google Play Store)
       {
         source: '/.well-known/assetlinks.json',
         headers: [
@@ -72,7 +115,7 @@ const nextConfig = {
           },
         ],
       },
-      // 4. Service Worker PWA v2.0
+      // 5. Service Worker PWA
       {
         source: '/sw.js',
         headers: [
@@ -86,7 +129,17 @@ const nextConfig = {
           },
         ],
       },
-      // 5. Surveillance continue de version JSON (Heartbeat Auto-Update)
+      // 6. Page hors-ligne PWA
+      {
+        source: '/offline.html',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=3600, must-revalidate',
+          },
+        ],
+      },
+      // 7. Surveillance continue de version JSON
       {
         source: '/version.json',
         headers: [
@@ -100,7 +153,7 @@ const nextConfig = {
           },
         ],
       },
-      // 6. Endpoint API de versioning (revalidation conditionnelle ETag / HTTP 304 = 0 octet)
+      // 8. Endpoint API de versioning (revalidation conditionnelle ETag / HTTP 304 = 0 octet)
       {
         source: '/api/version',
         headers: [
@@ -110,7 +163,7 @@ const nextConfig = {
           },
         ],
       },
-      // 7. Endpoint API de synchronisation anti-fuite (ETag / HTTP 304 = 0 octet)
+      // 9. Endpoint API de synchronisation anti-fuite (ETag / HTTP 304 = 0 octet)
       {
         source: '/api/sync',
         headers: [

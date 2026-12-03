@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { getCanonicalAppUrl, timingSafeEqualStr } from '@/lib/security/server-security';
 
 export interface FedaPayTransactionPayload {
   amount: number;
@@ -35,10 +36,8 @@ export function getFedaPayConfig() {
     process.env.FEDAPAY_ENVIRONMENT ||
     (secretKey.startsWith('sk_live_') ? 'live' : 'sandbox');
   const isSandbox = environment === 'sandbox' || secretKey.startsWith('sk_sandbox_');
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://omegafacture.site';
-  const webhookSecret =
-    process.env.FEDAPAY_WEBHOOK_SECRET ||
-    'wh_live_MONROY_AG_2026';
+  const appUrl = getCanonicalAppUrl();
+  const webhookSecret = (process.env.FEDAPAY_WEBHOOK_SECRET || '').trim();
 
   // URLs officielles FedaPay API
   const apiBaseUrl = isSandbox
@@ -269,7 +268,8 @@ export async function confirmFedaPayTransaction(transactionId: number | string):
 }
 
 /**
- * Vérifie la signature de webhook FedaPay (X-FEDAPAY-SIGNATURE)
+ * Vérifie strictement la signature HMAC-SHA256 d'un webhook FedaPay (X-FEDAPAY-SIGNATURE).
+ * Rejette systématiquement si le secret ou l'en-tête manque (aucun bypass fail-open).
  */
 export function verifyFedaPayWebhookSignature(
   rawBody: string,
@@ -277,42 +277,68 @@ export function verifyFedaPayWebhookSignature(
 ): boolean {
   const config = getFedaPayConfig();
   if (!config.webhookSecret || !signatureHeader) {
-    // Si aucun secret de webhook n'est configuré en dev/sandbox, validation souple
-    return true;
+    console.warn('[FedaPay Webhook] Rejet : secret webhook ou signature absent.');
+    return false;
   }
 
   try {
-    const computedSignature = crypto
+    const computedRaw = crypto
       .createHmac('sha256', config.webhookSecret)
       .update(rawBody)
       .digest('hex');
 
     // Cas 1 : Signature hex directe
-    if (computedSignature.toLowerCase() === signatureHeader.toLowerCase()) {
+    if (timingSafeEqualStr(computedRaw, signatureHeader)) {
       return true;
     }
 
-    // Cas 2 : Format clé-valeur (ex: "t=12345,v1=abc..." ou "s=abc...")
+    // Cas 2 : Format clé-valeur FedaPay ("t=1234567890,s=abc..." ou "t=...,v1=...")
     const parts = signatureHeader.split(',');
+    let timestampStr = '';
+    const candidateSigs: string[] = [];
+
     for (const part of parts) {
-      const [key, value] = part.trim().split('=');
-      if ((key === 's' || key === 'v1' || key === 'sig') && value) {
-        if (computedSignature.toLowerCase() === value.toLowerCase()) {
-          return true;
-        }
+      const idx = part.indexOf('=');
+      if (idx === -1) continue;
+      const key = part.slice(0, idx).trim();
+      const value = part.slice(idx + 1).trim();
+      if (key === 't' && value) {
+        timestampStr = value;
+      } else if ((key === 's' || key === 'v1' || key === 'sig') && value) {
+        candidateSigs.push(value);
       }
     }
 
-    // En mode sandbox, avertir sans bloquer pour faciliter les simulations
-    if (config.isSandbox) {
-      console.warn('[FedaPay Webhook Sandbox] Signature non correspondante, acceptée en sandbox.');
-      return true;
+    // Validation fenêtre temporelle (anti-rejeu ≤ 5 min) si t= est fourni
+    if (timestampStr) {
+      const ts = Number(timestampStr);
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (!Number.isFinite(ts) || Math.abs(nowSec - ts) > 300) {
+        console.warn('[FedaPay Webhook] Rejet : timestamp expiré ou invalide.');
+        return false;
+      }
+    }
+
+    const computedWithTs = timestampStr
+      ? crypto
+          .createHmac('sha256', config.webhookSecret)
+          .update(`${timestampStr}.${rawBody}`)
+          .digest('hex')
+      : '';
+
+    for (const sig of candidateSigs) {
+      if (
+        timingSafeEqualStr(computedRaw, sig) ||
+        (computedWithTs && timingSafeEqualStr(computedWithTs, sig))
+      ) {
+        return true;
+      }
     }
 
     return false;
   } catch (err) {
     console.warn('[FedaPay Webhook] Erreur vérification signature :', err);
-    return config.isSandbox;
+    return false;
   }
 }
 

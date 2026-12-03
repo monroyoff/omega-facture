@@ -7,6 +7,7 @@ import { Settings, Building, ShieldCheck, CreditCard, Save, Check, X, Sparkles, 
 import { useInvoices } from '@/lib/store/invoice-context';
 import { UEMOA_COUNTRIES, findUemoaCountry, getCountryStandardVatRate, getCountryVatRates } from '@/lib/tax/uemoa-tax';
 import { TeamManagementCard } from '@/components/settings/TeamManagementCard';
+import { DeleteAccountCard } from '@/components/settings/DeleteAccountCard';
 
 export default function SettingsPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -25,6 +26,13 @@ export default function SettingsPage() {
     permissions,
   } = useInvoices();
 
+  const isNativeAndroid =
+    typeof window !== 'undefined' &&
+    (window.navigator.userAgent.includes('OmegaFactureAndroid') ||
+      Boolean((window as any).OmegaNative));
+  const showBillingUpgradeButtons = Boolean(permissions?.canManageBilling) && !isNativeAndroid;
+  const initializedSettingsKeyRef = React.useRef<string | null>(null);
+
   const settingsStorageKey = currentUser?.companyId ? `facturo:v1:${currentUser.companyId}:settings` : 'facturo:v1:settings';
 
   // Settings form states
@@ -35,7 +43,7 @@ export default function SettingsPage() {
   const [email, setEmail] = useState(currentUser?.email || '');
   const [phone, setPhone] = useState(currentUser?.phone || '');
   const [address, setAddress] = useState(currentUser?.address || (currentUser?.country ? `${currentUser.country}` : 'Zone UEMOA'));
-  const [defaultVat, setDefaultVat] = useState(currentUser?.defaultVatRate || defaultVatRate || 18);
+  const [defaultVat, setDefaultVat] = useState<number>(currentUser?.defaultVatRate ?? defaultVatRate ?? 18);
   const [invoicePrefix, setInvoicePrefix] = useState('FAC');
   const [paymentTerms, setPaymentTerms] = useState(15);
   const [momoNumber, setMomoNumber] = useState(currentUser?.momoNumber || currentUser?.phone || '');
@@ -97,6 +105,11 @@ export default function SettingsPage() {
   };
 
   React.useEffect(() => {
+    const loadKey = `${settingsStorageKey}:${currentUser?.id || currentUser?.email || 'anon'}`;
+    if (initializedSettingsKeyRef.current === loadKey) return;
+    initializedSettingsKeyRef.current = loadKey;
+
+    let storedVat: number | undefined;
     try {
       const stored = localStorage.getItem(settingsStorageKey);
       if (stored) {
@@ -108,7 +121,10 @@ export default function SettingsPage() {
         if (parsed.email) setEmail(parsed.email);
         if (parsed.phone !== undefined) setPhone(parsed.phone);
         if (parsed.address !== undefined) setAddress(parsed.address);
-        if (parsed.defaultVat !== undefined) setDefaultVat(parsed.defaultVat);
+        if (parsed.defaultVat !== undefined && Number.isFinite(Number(parsed.defaultVat))) {
+          storedVat = Number(parsed.defaultVat);
+          setDefaultVat(storedVat);
+        }
         if (parsed.invoicePrefix) setInvoicePrefix(parsed.invoicePrefix);
         if (parsed.paymentTerms !== undefined) setPaymentTerms(parsed.paymentTerms);
         if (parsed.momoNumber !== undefined) setMomoNumber(parsed.momoNumber);
@@ -121,11 +137,15 @@ export default function SettingsPage() {
       if (currentUser.country) setCountry(currentUser.country);
       if (currentUser.organization) setCompanyName(currentUser.organization);
       if (currentUser.email) setEmail(currentUser.email);
-      if (currentUser.phone && !phone) setPhone(currentUser.phone);
-      if (currentUser.ifu && !ifu) setIfu(currentUser.ifu);
-      if (currentUser.rccm && !rccm) setRccm(currentUser.rccm);
-      if (currentUser.address && !address) setAddress(currentUser.address);
-      if (currentUser.defaultVatRate !== undefined) setDefaultVat(currentUser.defaultVatRate);
+      if (currentUser.phone) setPhone(currentUser.phone);
+      if (currentUser.ifu) setIfu(currentUser.ifu);
+      if (currentUser.rccm) setRccm(currentUser.rccm);
+      if (currentUser.address) setAddress(currentUser.address);
+      if (currentUser.defaultVatRate !== undefined) {
+        setDefaultVat(currentUser.defaultVatRate);
+      } else if (storedVat !== undefined) {
+        setDefaultVat(storedVat);
+      }
       if (currentUser.signatoryName) setSignatoryName(currentUser.signatoryName);
       if (currentUser.signatureImage) setSignatureImage(currentUser.signatureImage);
     }
@@ -154,11 +174,17 @@ export default function SettingsPage() {
       });
       return;
     }
+    const normalizedCountry = findUemoaCountry(country).name;
+    // Appeler setUserCountry AVANT updateUserProfile uniquement si le pays a changé,
+    // pour qu'il n'écrase JAMAIS le defaultVatRate personnalisé de l'utilisateur !
+    if (normalizedCountry !== findUemoaCountry(userCountry).name) {
+      setUserCountry(normalizedCountry);
+    }
     updateUserProfile({
       organization: companyName,
       email: email,
       phone: phone,
-      country: country,
+      country: normalizedCountry,
       defaultVatRate: defaultVat,
       ifu: ifu,
       rccm: rccm,
@@ -167,25 +193,29 @@ export default function SettingsPage() {
       signatoryName: signatoryName,
       signatureImage: signatureImage,
     });
-    setUserCountry(country);
+    const payloadToStore = {
+      companyName,
+      country: normalizedCountry,
+      ifu,
+      rccm,
+      email,
+      phone,
+      address,
+      defaultVat,
+      invoicePrefix,
+      paymentTerms,
+      momoNumber,
+      signatoryName,
+      signatureImage,
+    };
     try {
+      localStorage.setItem(settingsStorageKey, JSON.stringify(payloadToStore));
+      // Synchroniser aussi la clé globale avec la TVA personnalisée (évite l'écrasement par setUserCountry)
+      const prevGlobal = localStorage.getItem('facturo:v1:settings');
+      const parsedGlobal = prevGlobal ? JSON.parse(prevGlobal) : {};
       localStorage.setItem(
-        settingsStorageKey,
-        JSON.stringify({
-          companyName,
-          country,
-          ifu,
-          rccm,
-          email,
-          phone,
-          address,
-          defaultVat,
-          invoicePrefix,
-          paymentTerms,
-          momoNumber,
-          signatoryName,
-          signatureImage,
-        })
+        'facturo:v1:settings',
+        JSON.stringify({ ...parsedGlobal, country: normalizedCountry, defaultVat, invoicePrefix, paymentTerms })
       );
     } catch (e) {}
 
@@ -207,7 +237,7 @@ export default function SettingsPage() {
   return (
     <div className="min-h-screen bg-[#F8F9FA] dark:bg-[#070a0f] flex flex-col">
       <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} activePath="/settings" />
-      <div className="lg:pl-72 flex flex-col flex-1">
+      <div className="lg:pl-72 flex flex-col flex-1 min-w-0 w-full overflow-x-hidden">
         <Header onOpenSidebar={() => setSidebarOpen(true)} />
 
         <main className="flex-1 p-3.5 sm:p-6 lg:p-8 space-y-5 sm:space-y-6 max-w-5xl w-full mx-auto min-w-0">
@@ -269,13 +299,20 @@ export default function SettingsPage() {
                         ? `Il vous reste ${5 - realInvoicesCount} facture(s) gratuite(s).`
                         : 'Limite atteinte (5/5). Mettez à niveau pour facturer sans restriction.'}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => openUpgradeModal('pro')}
-                      className="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 active:scale-95 text-white font-bold text-xs shadow-md shadow-brand-500/20 transition-all cursor-pointer self-start sm:self-auto"
-                    >
-                      Mettre à niveau (5 000 FCFA/mois)
-                    </button>
+                    {showBillingUpgradeButtons && (
+                      <button
+                        type="button"
+                        onClick={() => openUpgradeModal('pro')}
+                        className="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 active:scale-95 text-white font-bold text-xs shadow-md shadow-brand-500/20 transition-all cursor-pointer self-start sm:self-auto"
+                      >
+                        Mettre à niveau (5 000 FCFA/mois)
+                      </button>
+                    )}
+                    {isNativeAndroid && (
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 italic">
+                        Gestion d&apos;abonnement disponible sur omegafacture.site
+                      </span>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -290,13 +327,15 @@ export default function SettingsPage() {
                         : 'Illimité total, jusqu’à 10 utilisateurs, rôles comptables avancés et intégration API.'}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => openUpgradeModal(userPlan === 'pro' ? 'business' : 'pro')}
-                    className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-white hover:opacity-90 active:scale-95 text-white dark:text-slate-900 font-bold text-xs shadow-sm transition-all cursor-pointer self-start sm:self-auto shrink-0"
-                  >
-                    {userPlan === 'pro' ? 'Passer au Business (15 000 F)' : 'Gérer la formule'}
-                  </button>
+                  {showBillingUpgradeButtons && (
+                    <button
+                      type="button"
+                      onClick={() => openUpgradeModal(userPlan === 'pro' ? 'business' : 'pro')}
+                      className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-white hover:opacity-90 active:scale-95 text-white dark:text-slate-900 font-bold text-xs shadow-sm transition-all cursor-pointer self-start sm:self-auto shrink-0"
+                    >
+                      {userPlan === 'pro' ? 'Passer au Business (15 000 F)' : 'Gérer la formule'}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -486,7 +525,7 @@ export default function SettingsPage() {
                   </label>
                   <select
                     value={defaultVat}
-                    onChange={(e) => setDefaultVat(parseInt(e.target.value, 10))}
+                    onChange={(e) => setDefaultVat(parseFloat(e.target.value))}
                     className="w-full px-3 py-2 text-xs sm:text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl font-semibold"
                   >
                     {getCountryVatRates(country).map((opt) => (
@@ -545,6 +584,10 @@ export default function SettingsPage() {
               )}
             </div>
           </form>
+
+          <div className="mt-8">
+            <DeleteAccountCard />
+          </div>
         </main>
       </div>
 

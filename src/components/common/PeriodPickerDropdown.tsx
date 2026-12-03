@@ -186,9 +186,9 @@ export const PeriodPickerDropdown: React.FC<PeriodPickerDropdownProps> = ({
   const buttonClasses = () => {
     if (buttonClassName) return buttonClassName;
     if (buttonVariant === 'card') {
-      return 'flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white dark:bg-[#111622] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-all shadow-2xs';
+      return 'flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white dark:bg-[#111622] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-all shadow-sm';
     }
-    return 'flex items-center gap-2 px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shadow-2xs';
+    return 'flex items-center gap-2 px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shadow-sm';
   };
 
   return (
@@ -196,11 +196,11 @@ export const PeriodPickerDropdown: React.FC<PeriodPickerDropdownProps> = ({
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className={`${buttonClasses()} cursor-pointer active:scale-98`}
+        className={`${buttonClasses()} cursor-pointer active:scale-[0.98]`}
         title="Filtrer les données par date ou plage personnalisée"
       >
         <Calendar className="w-3.5 h-3.5 text-brand-600 shrink-0" />
-        <span className="truncate max-w-[95px] xs:max-w-[130px] sm:max-w-none">{periodLabel}</span>
+        <span className="truncate max-w-[120px] sm:max-w-none">{periodLabel}</span>
         <ChevronDown
           className={`w-3 h-3 text-slate-400 transition-transform ${
             isOpen ? 'rotate-180' : ''
@@ -212,7 +212,7 @@ export const PeriodPickerDropdown: React.FC<PeriodPickerDropdownProps> = ({
         <>
           {/* Mobile backdrop */}
           <div
-            className="fixed inset-0 bg-slate-950/40 backdrop-blur-xs z-40 sm:hidden animate-in fade-in duration-150"
+            className="fixed inset-0 bg-slate-950/40 backdrop-blur-sm z-40 sm:hidden animate-in fade-in duration-150"
             onClick={() => setIsOpen(false)}
           />
 
@@ -265,7 +265,7 @@ export const PeriodPickerDropdown: React.FC<PeriodPickerDropdownProps> = ({
                     onClick={() => setActiveTab(tab.id as any)}
                     className={`flex-1 py-1.5 px-2 text-center rounded-xl transition-all whitespace-nowrap cursor-pointer flex items-center justify-center gap-1 ${
                       isActive
-                        ? 'bg-white dark:bg-[#111622] text-brand-600 dark:text-brand-400 shadow-xs font-bold'
+                        ? 'bg-white dark:bg-[#111622] text-brand-600 dark:text-brand-400 shadow-sm font-bold'
                         : 'text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
                     }`}
                   >
@@ -290,7 +290,7 @@ export const PeriodPickerDropdown: React.FC<PeriodPickerDropdownProps> = ({
                       type="date"
                       value={rangeStart}
                       onChange={(e) => setRangeStart(e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111622] text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-brand-500/20"
+                      className="w-full px-2.5 py-1.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111622] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/20"
                     />
                   </div>
                   <div className="p-2 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800">
@@ -301,7 +301,7 @@ export const PeriodPickerDropdown: React.FC<PeriodPickerDropdownProps> = ({
                       type="date"
                       value={rangeEnd}
                       onChange={(e) => setRangeEnd(e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111622] text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-brand-500/20"
+                      className="w-full px-2.5 py-1.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111622] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/20"
                     />
                   </div>
                 </div>
@@ -408,7 +408,7 @@ export const PeriodPickerDropdown: React.FC<PeriodPickerDropdownProps> = ({
                   type="button"
                   onClick={handleApplyRange}
                   disabled={!rangeStart || !rangeEnd}
-                  className="w-full mt-1 py-2.5 px-3 text-xs font-bold rounded-2xl bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white transition-all flex items-center justify-center gap-2 shadow-sm cursor-pointer active:scale-98"
+                  className="w-full mt-1 py-2.5 px-3 text-xs font-bold rounded-2xl bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white transition-all flex items-center justify-center gap-2 shadow-sm cursor-pointer active:scale-[0.98]"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, Suspense } from 'react';
+import React, { useEffect, useRef, useState, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -11,48 +11,115 @@ import {
   Building2,
   Mail,
   Loader2,
+  AlertCircle,
 } from 'lucide-react';
 import { useInvoices } from '@/lib/store/invoice-context';
+import { createClient } from '@/lib/supabase/client';
 
 function ConfirmEmailContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { confirmEmailVerification, currentUser, isAuthenticated } = useInvoices();
+  const { currentUser, syncSessionFromSupabase } = useInvoices();
 
   const [status, setStatus] = useState<'verifying' | 'success' | 'error'>('verifying');
+  const [errorMessage, setErrorMessage] = useState<string>('');
   const [countdown, setCountdown] = useState(3);
+  const hasRunRef = useRef(false);
 
-  const tokenParam = searchParams.get('token');
-  const emailParam = searchParams.get('email');
   const codeParam = searchParams.get('code');
-  const verifiedParam = searchParams.get('verified');
+  const tokenHashParam = searchParams.get('token_hash');
+  const typeParam = searchParams.get('type');
+  const emailParam = searchParams.get('email');
+
+  const getPostConfirmDestination = () => {
+    try {
+      const pendingPlan = sessionStorage.getItem('omega:pending_plan');
+      if (pendingPlan === 'pro' || pendingPlan === 'business') {
+        return `/dashboard?upgrade=${pendingPlan}`;
+      }
+    } catch {}
+    return '/dashboard';
+  };
 
   useEffect(() => {
-    // 1. Process confirmation
-    const verify = () => {
+    if (hasRunRef.current) return;
+    hasRunRef.current = true;
+
+    let cancelled = false;
+
+    const verify = async () => {
       try {
-        const identifier = emailParam || tokenParam || codeParam || 'confirmed';
-        confirmEmailVerification(identifier);
-        setStatus('success');
+        const supabase = createClient();
+
+        // 1. Si un code PKCE ou token_hash est présent directement dans l'URL, le valider côté Supabase
+        if (codeParam) {
+          const { error } = await supabase.auth.exchangeCodeForSession(codeParam);
+          if (error) {
+            if (!cancelled) {
+              setErrorMessage('Ce lien de confirmation est invalide ou a expiré.');
+              setStatus('error');
+            }
+            return;
+          }
+        } else if (tokenHashParam && typeParam) {
+          const { error } = await supabase.auth.verifyOtp({
+            token_hash: tokenHashParam,
+            type: typeParam as any,
+          });
+          if (error) {
+            if (!cancelled) {
+              setErrorMessage('Ce lien de confirmation est invalide ou a expiré.');
+              setStatus('error');
+            }
+            return;
+          }
+        }
+
+        // 2. N'afficher le succès QUE si une session Supabase réelle et confirmée existe
+        const { data, error: sessionErr } = await supabase.auth.getSession();
+        const sbUser = data?.session?.user;
+        const isConfirmed = Boolean(sbUser && (sbUser.confirmed_at || sbUser.email_confirmed_at));
+
+        if (sessionErr || !isConfirmed) {
+          if (!cancelled) {
+            setErrorMessage(
+              "Aucune session vérifiée n'a été trouvée. Veuillez cliquer sur le lien reçu par email ou saisir votre code à 6 chiffres."
+            );
+            setStatus('error');
+          }
+          return;
+        }
+
+        await syncSessionFromSupabase?.();
+        if (!cancelled) {
+          setStatus('success');
+        }
       } catch (e) {
         console.error('[ConfirmEmail] Erreur de vérification :', e);
-        setStatus('success'); // Fallback to success to avoid locking out the user
+        if (!cancelled) {
+          setErrorMessage('Une erreur est survenue lors de la vérification de votre adresse email.');
+          setStatus('error');
+        }
       }
     };
 
-    const timer = setTimeout(verify, 600);
-    return () => clearTimeout(timer);
-  }, [tokenParam, emailParam, codeParam, verifiedParam, confirmEmailVerification]);
+    verify();
 
-  // Auto-redirect countdown once success
+    return () => {
+      cancelled = true;
+    };
+  }, [codeParam, tokenHashParam, typeParam, syncSessionFromSupabase]);
+
+  // Auto-redirect countdown once genuinely verified
   useEffect(() => {
     if (status !== 'success') return;
 
+    const destination = getPostConfirmDestination();
     const interval = setInterval(() => {
       setCountdown((prev) => {
         if (prev <= 1) {
           clearInterval(interval);
-          router.push('/dashboard');
+          router.replace(destination);
           return 0;
         }
         return prev - 1;
@@ -98,8 +165,37 @@ function ConfirmEmailContent() {
                 Validation de votre adresse email...
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto">
-                Nous vérifions votre lien de sécurité pour activer votre espace professionnel.
+                Nous vérifions votre lien de sécurité auprès de nos serveurs pour activer votre espace professionnel.
               </p>
+            </div>
+          ) : status === 'error' ? (
+            <div className="py-4 space-y-5">
+              <div className="w-16 h-16 rounded-3xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto ring-8 ring-rose-500/5">
+                <AlertCircle className="w-8 h-8 stroke-[2]" />
+              </div>
+              <div>
+                <h1 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">
+                  Lien invalide ou expiré
+                </h1>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
+                  {errorMessage || 'Impossible de confirmer votre adresse email avec ce lien.'}
+                </p>
+              </div>
+              <div className="space-y-2.5 pt-2">
+                <Link
+                  href={emailParam ? `/verify-email?email=${encodeURIComponent(emailParam)}` : '/verify-email'}
+                  className="w-full py-3 px-4 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-bold shadow-md transition-all flex items-center justify-center gap-2"
+                >
+                  <span>Saisir un code ou renvoyer l&apos;email</span>
+                  <ArrowRight className="w-4 h-4" />
+                </Link>
+                <Link
+                  href="/login"
+                  className="w-full py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold block transition-colors"
+                >
+                  Aller à la page de connexion
+                </Link>
+              </div>
             </div>
           ) : (
             <div className="space-y-6">
@@ -155,8 +251,8 @@ function ConfirmEmailContent() {
               <div className="space-y-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => router.push('/dashboard')}
-                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-brand-600 hover:from-emerald-700 hover:to-brand-700 text-white text-xs sm:text-sm font-bold shadow-lg shadow-emerald-600/25 active:scale-98 transition-all cursor-pointer flex items-center justify-center gap-2"
+                  onClick={() => router.replace(getPostConfirmDestination())}
+                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-brand-600 hover:from-emerald-700 hover:to-brand-700 text-white text-xs sm:text-sm font-bold shadow-lg shadow-emerald-600/25 active:scale-[0.98] transition-all cursor-pointer flex items-center justify-center gap-2"
                 >
                   <span>Accéder à mon tableau de bord</span>
                   <ArrowRight className="w-4 h-4" />
@@ -172,7 +268,7 @@ function ConfirmEmailContent() {
 
         {/* Footer */}
         <div className="mt-6 text-center text-xs text-slate-400">
-          <span>© 2026 OMEGA FACTURE • Sécurité conforme UEMOA</span>
+          <span>© {new Date().getFullYear()} OMEGA FACTURE • Sécurité conforme UEMOA</span>
         </div>
       </div>
     </div>

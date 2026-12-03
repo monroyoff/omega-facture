@@ -1,22 +1,35 @@
 /**
- * Formats a monetary amount with currency support (FCFA, EUR, USD...).
- * Defaults to FCFA if no currency is specified or if FCFA / XOF.
+ * Formats a monetary amount with currency support (FCFA, XOF, XAF, EUR, USD...).
+ * - FCFA / XOF / XAF: 0 decimal places (integer currency)
+ * - EUR / USD: 2 decimal places
  * Example: 250000, 'FCFA' -> "250 000 FCFA"
- * Example: 2500, 'EUR' -> "2 500 €"
+ * Example: 2500, 'EUR' -> "2 500,00 €"
+ * Example: 19.5, 'USD' -> "19,50 $"
  * Handles non-breaking spaces safely across all browsers and PDF renderers.
  */
 export function formatFCFA(amount: number | bigint, currencyOverride?: string): string {
-  const num = typeof amount === 'bigint' ? Number(amount) : Math.round(amount || 0);
+  const currUpper = (currencyOverride || 'FCFA').trim().toUpperCase();
+  const isDecimal =
+    currUpper === 'EUR' ||
+    currUpper === '€' ||
+    currUpper === 'USD' ||
+    currUpper === '$';
+
+  const rawNum = typeof amount === 'bigint' ? Number(amount) : Number(amount || 0);
+  const safeNum = Number.isFinite(rawNum) ? rawNum : 0;
+  const num = isDecimal
+    ? Math.round((safeNum + Number.EPSILON) * 100) / 100
+    : Math.round(safeNum);
+
   const formatted = new Intl.NumberFormat('fr-FR', {
-    maximumFractionDigits: 0,
-    minimumFractionDigits: 0,
+    maximumFractionDigits: isDecimal ? 2 : 0,
+    minimumFractionDigits: isDecimal ? 2 : 0,
   }).format(num);
 
   // Replace narrow no-break space (U+202F) or standard no-break space (U+00A0) with standard space for broad compatibility
   const cleanFormatted = formatted.replace(/[\u202F\u00A0]/g, ' ');
 
   if (currencyOverride) {
-    const currUpper = currencyOverride.toUpperCase();
     if (currUpper === 'EUR' || currUpper === '€') {
       return `${cleanFormatted} €`;
     }
@@ -46,9 +59,7 @@ export function formatCurrency(amount: number | bigint, currency: string = 'FCFA
  */
 export function formatDateFR(dateString: string): string {
   if (!dateString) return '';
-  const cleanDate = dateString.trim().includes('T')
-    ? dateString.trim().split('T')[0]
-    : dateString.trim().split(' ')[0];
+  const cleanDate = dateString.trim().slice(0, 10);
   const [year, month, day] = cleanDate.split('-');
   if (!day || !month || !year) return dateString;
   return `${day.padStart(2, '0')}/${month.padStart(2, '0')}/${year}`;
@@ -67,9 +78,13 @@ export function getDueDateDiffDays(dueDateStr: string): number {
   try {
     const now = new Date();
     const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const [y, m, d] = dueDateStr.split('-').map(Number);
-    if (!y || !m || !d) return 999;
+    const cleanDate = dueDateStr.trim().slice(0, 10);
+    const [y, m, d] = cleanDate.split('-').map(Number);
+    if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d) || !y || !m || !d) {
+      return 999;
+    }
     const targetDate = new Date(y, m - 1, d);
+    if (Number.isNaN(targetDate.getTime())) return 999;
     const diffTime = targetDate.getTime() - todayDate.getTime();
     return Math.round(diffTime / (1000 * 60 * 60 * 24));
   } catch {

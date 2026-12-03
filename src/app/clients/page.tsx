@@ -28,7 +28,12 @@ export default function ClientsPage() {
 
   const filtered = clients.filter((c) => {
     const q = searchQuery.toLowerCase();
-    return c.name.toLowerCase().includes(q) || c.company.toLowerCase().includes(q) || c.city.toLowerCase().includes(q);
+    return (
+      (c.name || '').toLowerCase().includes(q) ||
+      (c.company || '').toLowerCase().includes(q) ||
+      (c.city || '').toLowerCase().includes(q) ||
+      (c.country || '').toLowerCase().includes(q)
+    );
   });
 
   const handleOpenCreate = () => {
@@ -62,7 +67,7 @@ export default function ClientsPage() {
         activePath="/clients"
       />
 
-      <div className="lg:pl-72 flex flex-col flex-1">
+      <div className="lg:pl-72 flex flex-col flex-1 min-w-0 w-full overflow-x-hidden">
         <Header onOpenSidebar={() => setSidebarOpen(true)} />
 
         <main className="flex-1 p-3.5 sm:p-6 lg:p-8 space-y-5 sm:space-y-6 max-w-7xl w-full mx-auto min-w-0">
@@ -185,18 +190,24 @@ export default function ClientsPage() {
                   </div>
 
                   <div className="space-y-2 text-xs text-slate-600 dark:text-slate-400 border-t border-slate-100 dark:border-slate-800/80 pt-3">
-                    <div className="flex items-center gap-2">
-                      <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span className="truncate">{cli.email}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span>{cli.phone}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span>{cli.city}, {cli.country}</span>
-                    </div>
+                    {cli.email && (
+                      <div className="flex items-center gap-2">
+                        <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span className="truncate">{cli.email}</span>
+                      </div>
+                    )}
+                    {cli.phone && (
+                      <div className="flex items-center gap-2">
+                        <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span>{cli.phone}</span>
+                      </div>
+                    )}
+                    {(cli.city || cli.country) && (
+                      <div className="flex items-center gap-2">
+                        <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span>{[cli.city, cli.country].filter(Boolean).join(', ')}</span>
+                      </div>
+                    )}
                     {cli.taxId && (
                       <div className="flex items-center gap-2 font-mono text-[11px] text-slate-500">
                         <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
@@ -211,16 +222,20 @@ export default function ClientsPage() {
                     <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
                     <span>Actif</span>
                   </span>
-                  <a
-                    href={`https://wa.me/${cli.phone.replace(/[^0-9]/g, '')}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={(e) => e.stopPropagation()}
-                    className="text-emerald-600 hover:underline flex items-center gap-1"
-                  >
-                    <span>WhatsApp</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
+                  {cli.phone && cli.phone.replace(/[^0-9]/g, '').length > 0 ? (
+                    <a
+                      href={`https://wa.me/${cli.phone.replace(/[^0-9]/g, '')}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="text-emerald-600 hover:underline flex items-center gap-1"
+                    >
+                      <span>WhatsApp</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  ) : (
+                    <span className="text-[11px] text-slate-400 font-normal">Aucun n° WhatsApp</span>
+                  )}
                 </div>
               </div>
             ))}

@@ -167,7 +167,7 @@ export const LandingNavbar: React.FC = () => {
           : 'bg-[#F8F9FA]/85 dark:bg-[#070a0f]/85 backdrop-blur-sm border-b border-slate-200/50 dark:border-slate-800/50'
           }`}
       >
-        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 h-16 sm:h-18 flex items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 h-16 sm:h-[72px] flex items-center justify-between gap-3">
           {/* Groupe Gauche : Sur mobile (< md), Menu déroulant EN PREMIER à gauche avant le logo */}
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <button
@@ -252,7 +252,7 @@ export const LandingNavbar: React.FC = () => {
             {mounted && isAuthenticated ? (
               <Link
                 href="/dashboard"
-                className="px-2.5 py-1.5 rounded-xl bg-brand-600 text-white font-bold text-[11px] flex items-center gap-1 shadow-xs active:scale-95 transition-transform"
+                className="px-2.5 py-1.5 rounded-xl bg-brand-600 text-white font-bold text-[11px] flex items-center gap-1 shadow-sm active:scale-95 transition-transform"
                 title="Tableau de bord"
               >
                 <LayoutDashboard className="w-3.5 h-3.5" />
@@ -261,7 +261,7 @@ export const LandingNavbar: React.FC = () => {
             ) : mounted ? (
               <Link
                 href="/register"
-                className="px-2.5 py-1.5 rounded-xl bg-brand-600 text-white font-bold text-[11px] shadow-xs active:scale-95 transition-transform"
+                className="px-2.5 py-1.5 rounded-xl bg-brand-600 text-white font-bold text-[11px] shadow-sm active:scale-95 transition-transform"
               >
                 Démarrer
               </Link>
@@ -284,7 +284,7 @@ export const LandingNavbar: React.FC = () => {
           />
 
           {/* Tiroir / Conteneur Déroulant Mobile */}
-          <div className="fixed inset-x-3 top-22 z-[70] max-h-[calc(100dvh-6rem)] bg-white dark:bg-[#0c1017] rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-5 overflow-y-auto animate-in slide-in-from-top-4 duration-200 flex flex-col justify-between">
+          <div className="fixed inset-x-3 top-[88px] z-[70] max-h-[calc(100dvh-6rem)] bg-white dark:bg-[#0c1017] rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-5 overflow-y-auto animate-in slide-in-from-top-4 duration-200 flex flex-col justify-between">
             <div>
               {/* En-tête du volet mobile */}
               <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100 dark:border-slate-800">
@@ -292,7 +292,8 @@ export const LandingNavbar: React.FC = () => {
                   <img
                     src="/icons/logo-shield.png"
                     alt="OMEGA FACTURE"
-                    className="w-8 h-8 rounded-xl object-cover shadow-xs ring-1 ring-white/15 shrink-0"
+                    decoding="async"
+                    className="w-8 h-8 rounded-xl object-cover shadow-sm ring-1 ring-white/15 shrink-0"
                   />
                   <span className="font-black text-sm text-brand-600 dark:text-brand-400 tracking-tight">
                     OmegaFacture

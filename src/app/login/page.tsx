@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Lock,
   Mail,
@@ -10,18 +10,20 @@ import {
   Eye,
   EyeOff,
   LogIn,
-  Sparkles,
   ArrowRight,
   ShieldCheck,
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
   Phone,
+  Loader2,
 } from 'lucide-react';
 import { useInvoices } from '@/lib/store/invoice-context';
+import { createClient } from '@/lib/supabase/client';
 
-export default function LoginPage() {
+function LoginPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { login, logout, currentUser, isAuthenticated } = useInvoices();
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -30,6 +32,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [infoBanner, setInfoBanner] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   // Garantir des champs 100% vierges à l'ouverture, sans aucun pré-remplissage
@@ -39,17 +42,30 @@ export default function LoginPage() {
     try {
       localStorage.removeItem('facturo:v1:last_email');
       localStorage.removeItem('facturo:v1:last_registered_email');
-    } catch (e) {}
+    } catch {}
   }, []);
+
+  // Afficher les retours de réinitialisation de mot de passe ou de lien de confirmation invalide
+  React.useEffect(() => {
+    if (searchParams.get('reset') === 'success') {
+      setInfoBanner('Votre mot de passe a été réinitialisé avec succès. Connectez-vous avec votre nouveau mot de passe.');
+      setError(null);
+    } else if (searchParams.get('error') === 'invalid_link' || searchParams.get('verified') === 'false') {
+      setError("Le lien de confirmation est invalide ou a expiré. Veuillez vous connecter ou demander un nouveau lien.");
+      setInfoBanner(null);
+    }
+  }, [searchParams]);
 
   // Forgot password state
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotSuccess, setForgotSuccess] = useState(false);
+  const [forgotError, setForgotError] = useState<string | null>(null);
   const [forgotLoading, setForgotLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setInfoBanner(null);
 
     const cleanIdentifier = email.trim();
     const cleanPassword = password.trim();
@@ -63,7 +79,14 @@ export default function LoginPage() {
     try {
       const res = await login(cleanIdentifier, cleanPassword);
       if (res.success) {
-        router.replace('/dashboard');
+        let dest = '/dashboard';
+        try {
+          const pendingPlan = sessionStorage.getItem('omega:pending_plan');
+          if (pendingPlan === 'pro' || pendingPlan === 'business') {
+            dest = `/dashboard?upgrade=${pendingPlan}`;
+          }
+        } catch {}
+        router.replace(dest);
       } else if (res.requiresEmailVerification) {
         router.push(`/verify-email?email=${encodeURIComponent(cleanIdentifier)}`);
       } else {
@@ -76,15 +99,33 @@ export default function LoginPage() {
     }
   };
 
-  const handleForgotSubmit = (e: React.FormEvent) => {
+  const handleForgotSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!forgotEmail.trim() || !forgotEmail.includes('@')) return;
+    setForgotError(null);
+    const cleanEmail = forgotEmail.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setForgotError('Veuillez saisir une adresse email valide.');
+      return;
+    }
 
     setForgotLoading(true);
-    setTimeout(() => {
+    try {
+      const supabase = createClient();
+      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: 'https://omegafacture.site/reset-password',
+      });
+      if (resetErr) {
+        setForgotError(
+          resetErr.message || "Impossible d'envoyer l'email de réinitialisation. Veuillez réessayer."
+        );
+      } else {
+        setForgotSuccess(true);
+      }
+    } catch {
+      setForgotError('Erreur réseau lors de la demande de réinitialisation. Veuillez réessayer.');
+    } finally {
       setForgotLoading(false);
-      setForgotSuccess(true);
-    }, 500);
+    }
   };
 
   return (
@@ -127,6 +168,13 @@ export default function LoginPage() {
                 </p>
               </div>
 
+              {infoBanner && (
+                <div className="mb-4 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{infoBanner}</span>
+                </div>
+              )}
+
               {error && (
                 <div className="mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
@@ -153,7 +201,7 @@ export default function LoginPage() {
                   <div className="flex items-center gap-2">
                     <Link
                       href="/dashboard"
-                      className="flex-1 py-1.5 px-3 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-center text-[11px] shadow-xs active:scale-95 transition-all"
+                      className="flex-1 py-1.5 px-3 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-center text-[11px] shadow-sm active:scale-95 transition-all"
                     >
                       Aller au Dashboard
                     </Link>
@@ -210,8 +258,9 @@ export default function LoginPage() {
                       type="button"
                       onClick={() => {
                         setMode('forgot-password');
-                        setForgotEmail(email);
+                        setForgotEmail(email.includes('@') ? email : '');
                         setForgotSuccess(false);
+                        setForgotError(null);
                       }}
                       className="text-[11px] font-semibold text-brand-600 dark:text-brand-400 hover:underline cursor-pointer"
                     >
@@ -243,7 +292,7 @@ export default function LoginPage() {
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full py-2.5 px-4 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-md shadow-brand-600/25 active:scale-98 transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-70"
+                    className="w-full py-2.5 px-4 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-md shadow-brand-600/25 active:scale-[0.98] transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-70"
                   >
                     <LogIn className="w-4 h-4" />
                     <span>{loading ? 'Connexion en cours...' : 'Se connecter à mon compte'}</span>
@@ -316,6 +365,12 @@ export default function LoginPage() {
                 </div>
               ) : (
                 <form onSubmit={handleForgotSubmit} className="space-y-4">
+                  {forgotError && (
+                    <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{forgotError}</span>
+                    </div>
+                  )}
                   <div>
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
                       Adresse Email de votre compte
@@ -361,5 +416,19 @@ export default function LoginPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#F8F9FA] dark:bg-[#070a0f] flex items-center justify-center">
+          <Loader2 className="w-8 h-8 animate-spin text-brand-600" />
+        </div>
+      }
+    >
+      <LoginPageContent />
+    </Suspense>
   );
 }

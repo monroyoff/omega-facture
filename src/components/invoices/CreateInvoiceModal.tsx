@@ -26,7 +26,12 @@ import {
   Eraser,
 } from 'lucide-react';
 import { useInvoices } from '@/lib/store/invoice-context';
-import { calculateInvoiceTotals, LineItemInput } from '@/lib/invoice/calc';
+import {
+  calculateInvoiceTotals,
+  isDecimalCurrency,
+  roundByCurrency,
+  LineItemInput,
+} from '@/lib/invoice/calc';
 import { formatFCFA, formatDateFR } from '@/lib/money/format';
 import { NewClientModal } from '@/components/clients/NewClientModal';
 import { DocumentKind, Invoice } from '@/lib/types';
@@ -68,15 +73,38 @@ function calculateMonthOffset(baseDate: string, months: number): string {
 }
 
 function getTodayDate(): string {
-  try {
-    const now = new Date();
-    const yy = now.getFullYear();
-    const mm = String(now.getMonth() + 1).padStart(2, '0');
-    const dd = String(now.getDate()).padStart(2, '0');
-    return `${yy}-${mm}-${dd}`;
-  } catch {
-    return '2026-10-24';
+  const now = new Date();
+  const yy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+function computeNextSequentialNumber(
+  invoicesList: Invoice[],
+  kind: DocumentKind
+): string {
+  const year = new Date().getFullYear();
+  const prefix = kind === 'quote' ? 'DEV' : 'FAC';
+  const regex = new RegExp(`^${prefix}-\\d+-(\\d+)$`);
+  const numbers = (invoicesList || [])
+    .map((inv) => {
+      const m = (inv.number || '').match(regex);
+      return m ? parseInt(m[1], 10) : 0;
+    })
+    .filter((n) => !Number.isNaN(n));
+  const maxNum = numbers.length > 0 ? Math.max(...numbers) : 0;
+  return `${prefix}-${year}-${String(maxNum + 1).padStart(4, '0')}`;
+}
+
+function formatClientTaxId(rawTaxId: string, countryNameOrCode?: string): string | undefined {
+  const clean = rawTaxId.trim();
+  if (!clean) return undefined;
+  const country = findUemoaCountry(countryNameOrCode);
+  if (country.code === 'BJ' && !clean.toUpperCase().startsWith('IFU')) {
+    return `IFU ${clean}`;
   }
+  return clean;
 }
 
 export interface CreateInvoiceModalProps {
@@ -110,7 +138,10 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
     availableVatRates,
   } = useInvoices();
 
-  const [showPreview, setShowPreview] = useState(true);
+  const [showPreview, setShowPreview] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
+  const wasOpenRef = useRef<boolean>(false);
   const [isClientModalOpen, setIsClientModalOpen] = useState(false);
   const [documentKind, setDocumentKind] = useState<DocumentKind>(initialKind);
   const [invoiceType, setInvoiceType] = useState<'standard' | 'split' | 'recurring'>('standard');
@@ -193,18 +224,22 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
   const [clientMode, setClientMode] = useState<'existing' | 'new'>('existing');
   const [selectedClientId, setSelectedClientId] = useState<string>('');
 
-  // New Client fields (all blank by default)
+  // New Client fields (all blank by default — no hardcoded dummy city/email/phone)
   const [newClientName, setNewClientName] = useState<string>('');
   const [newClientCompany, setNewClientCompany] = useState<string>('');
   const [newClientEmail, setNewClientEmail] = useState<string>('');
   const [newClientPhone, setNewClientPhone] = useState<string>('');
-  const [newClientCity, setNewClientCity] = useState<string>('Cotonou');
-  const [newClientCountry, setNewClientCountry] = useState<string>(userCountry || 'Bénin');
+  const [newClientCity, setNewClientCity] = useState<string>('');
+  const [newClientCountry, setNewClientCountry] = useState<string>(() =>
+    findUemoaCountry(userCountry || 'Bénin').name
+  );
   const [newClientTaxId, setNewClientTaxId] = useState<string>('');
 
   const [issueDate, setIssueDate] = useState(() => getTodayDate());
   const [dueDate, setDueDate] = useState(() => calculateDateOffset(getTodayDate(), initialKind === 'quote' ? 30 : 15));
-  const [invoiceNumber, setInvoiceNumber] = useState('FAC-2026-0001');
+  const [invoiceNumber, setInvoiceNumber] = useState(() =>
+    computeNextSequentialNumber(invoices, initialKind)
+  );
   const [currency, setCurrency] = useState<string>(() => {
     return findUemoaCountry(userCountry || 'Bénin').currency || 'FCFA';
   });
@@ -312,15 +347,15 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
         },
       ]);
 
-      // 2. Client : aucun client sélectionné, champs neufs
+      // 2. Client : aucun client sélectionné, champs vierges sans valeurs fictives
       setClientMode('existing');
       setSelectedClientId('');
       setNewClientName('');
       setNewClientCompany('');
       setNewClientEmail('');
       setNewClientPhone('');
-      setNewClientCity('Cotonou');
-      setNewClientCountry(userCountry || 'Bénin');
+      setNewClientCity('');
+      setNewClientCountry(targetCountryObj.name);
       setNewClientTaxId('');
 
       // 3. Remise commerciale réinitialisée
@@ -335,43 +370,27 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
       setRecurrenceDuration(12);
       setAutoSend(true);
 
-      // 5. Dates du jour et échéance standard
+      // 5. Dates du jour et échéance standard (préserve la devise du pays !)
       setIssueDate(today);
       setDueDate(defaultDue);
-      setCurrency('FCFA');
 
-      // 6. Numérotation automatique recalculée
-      if (targetKind === 'quote') {
-        const numbers = (invoices || [])
-          .map((inv) => {
-            const m = inv.number.match(/DEV-\d+-(\d+)/);
-            return m ? parseInt(m[1], 10) : 0;
-          })
-          .filter((n) => !isNaN(n));
-        const maxNum = numbers.length > 0 ? Math.max(...numbers) : 0;
-        setInvoiceNumber(`DEV-2026-${String(maxNum + 1).padStart(4, '0')}`);
-      } else {
-        const numbers = (invoices || [])
-          .map((inv) => {
-            const m = inv.number.match(/FAC-\d+-(\d+)/);
-            return m ? parseInt(m[1], 10) : 0;
-          })
-          .filter((n) => !isNaN(n));
-        const maxNum = numbers.length > 0 ? Math.max(...numbers) : 0;
-        setInvoiceNumber(`FAC-2026-${String(maxNum + 1).padStart(4, '0')}`);
-      }
+      // 6. Numérotation automatique recalculée avec l'année courante dynamique
+      setInvoiceNumber(computeNextSequentialNumber(invoices, targetKind));
 
       // 7. Émetteur issu du profil de l'utilisateur connecté
       const defaultOrg = currentUser?.organization || currentUser?.name || 'Mon Entreprise';
       setSellerName(defaultOrg);
       setSellerEmail(currentUser?.email || '');
       setSellerPhone(currentUser?.phone || '');
-      setSellerAddress(currentUser?.address || (currentUser?.country ? `${currentUser.country}` : 'Zone UEMOA'));
+      setSellerAddress(currentUser?.address || currentUser?.country || '');
       setSellerTaxId(currentUser?.ifu || '');
       setSignatoryName(currentUser?.signatoryName || currentUser?.name || defaultOrg);
       setSignatureImage(currentUser?.signatureImage || '');
       setIsSigned(true);
       setHasDrawn(false);
+      if (typeof window !== 'undefined') {
+        setShowPreview(window.innerWidth >= 1024);
+      }
       if (sigCanvasRef.current) {
         const ctx = sigCanvasRef.current.getContext('2d');
         if (ctx) ctx.clearRect(0, 0, sigCanvasRef.current.width, sigCanvasRef.current.height);
@@ -380,14 +399,18 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
     [initialKind, invoices, currentUser, userCountry, defaultVatRate]
   );
 
-  // Réinitialiser systématiquement à chaque ouverture de la modale
+  // Initialiser UNIQUEMENT lors de la transition fermé -> ouvert (ne réinitialise plus lors du sync 60s en arrière-plan)
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !wasOpenRef.current) {
+      wasOpenRef.current = true;
       resetFormToBlank(initialKind);
+    } else if (!isOpen) {
+      wasOpenRef.current = false;
     }
   }, [isOpen, initialKind, resetFormToBlank]);
 
   const handleClose = () => {
+    wasOpenRef.current = false;
     resetFormToBlank(initialKind);
     onClose();
   };
@@ -406,6 +429,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
 
   const handleDocumentKindChange = (kind: DocumentKind) => {
     setDocumentKind(kind);
+    setInvoiceNumber(computeNextSequentialNumber(invoices, kind));
     if (kind === 'quote') {
       setInvoiceType('standard');
       setDueDate(calculateDateOffset(issueDate, 30));
@@ -414,45 +438,23 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
     }
   };
 
-  // Sequential invoice / quote number
-  useEffect(() => {
-    if (documentKind === 'quote') {
-      const numbers = (invoices || [])
-        .map((inv) => {
-          const m = inv.number.match(/DEV-\d+-(\d+)/);
-          return m ? parseInt(m[1], 10) : 0;
-        })
-        .filter((n) => !isNaN(n));
-      const maxNum = numbers.length > 0 ? Math.max(...numbers) : 0;
-      setInvoiceNumber(`DEV-2026-${String(maxNum + 1).padStart(4, '0')}`);
-    } else {
-      const numbers = (invoices || [])
-        .map((inv) => {
-          const m = inv.number.match(/FAC-\d+-(\d+)/);
-          return m ? parseInt(m[1], 10) : 0;
-        })
-        .filter((n) => !isNaN(n));
-      const maxNum = numbers.length > 0 ? Math.max(...numbers) : 0;
-      setInvoiceNumber(`FAC-2026-${String(maxNum + 1).padStart(4, '0')}`);
-    }
-  }, [invoices, documentKind, isOpen]);
-
-  // Selected client object
+  // Selected client object (aucune donnée factice injectée)
   const currentClient = useMemo(() => {
     if (clientMode === 'existing') {
       if (!selectedClientId) return null;
       return clients.find((c) => c.id === selectedClientId) || null;
     } else {
       if (!newClientName.trim() && !newClientCompany.trim()) return null;
+      const resolvedCountry = newClientCountry.trim() || selectedTaxCountry || currentCountryObj.name;
       return {
         id: 'cli-new-temp',
         name: newClientName.trim() || newClientCompany.trim(),
         company: newClientCompany.trim() || newClientName.trim(),
-        email: newClientEmail.trim() || 'contact@client.bj',
-        phone: newClientPhone.trim() || '+229 01 00 00 00',
-        city: newClientCity.trim() || 'Cotonou',
-        country: newClientCountry.trim() || 'Bénin',
-        taxId: newClientTaxId.trim() ? `IFU ${newClientTaxId.trim()}` : undefined,
+        email: newClientEmail.trim(),
+        phone: newClientPhone.trim(),
+        city: newClientCity.trim(),
+        country: resolvedCountry,
+        taxId: formatClientTaxId(newClientTaxId, resolvedCountry),
       };
     }
   }, [
@@ -466,12 +468,16 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
     newClientCity,
     newClientCountry,
     newClientTaxId,
+    selectedTaxCountry,
+    currentCountryObj.name,
   ]);
 
-  // Real-time financial totals
+  // Real-time financial totals (OHADA / UE compliant with currency precision)
   const totals = useMemo(() => {
-    return calculateInvoiceTotals(items, hasDiscount ? discountAmount : 0);
-  }, [items, hasDiscount, discountAmount]);
+    return calculateInvoiceTotals(items, hasDiscount ? discountAmount : 0, 0, currency);
+  }, [items, hasDiscount, discountAmount, currency]);
+
+  const allowDecimals = isDecimalCurrency(currency);
 
   // Computed split schedule
   const splitSchedule = useMemo(() => {
@@ -603,14 +609,15 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
     }
 
     if (clientMode === 'new') {
+      const resolvedCountry = newClientCountry.trim() || selectedTaxCountry || currentCountryObj.name;
       const created = addClient({
         name: newClientName.trim() || newClientCompany.trim(),
         company: newClientCompany.trim() || newClientName.trim(),
-        email: newClientEmail.trim() || 'contact@client.bj',
-        phone: newClientPhone.trim() || '+229 01 00 00 00',
-        city: newClientCity.trim() || 'Cotonou',
-        country: 'Bénin',
-        taxId: newClientTaxId.trim() ? `IFU ${newClientTaxId.trim()}` : undefined,
+        email: newClientEmail.trim(),
+        phone: newClientPhone.trim(),
+        city: newClientCity.trim(),
+        country: resolvedCountry,
+        taxId: formatClientTaxId(newClientTaxId, resolvedCountry),
       });
       finalClient = created;
       finalClientId = created.id;
@@ -663,7 +670,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
         unitPrice: it.unitPrice,
         discountPct: it.discountPct || 0,
         vatRate: it.vatRate,
-        total: Math.round(it.quantity * it.unitPrice * (1 - (it.discountPct || 0) / 100)),
+        total: roundByCurrency(it.quantity * it.unitPrice * (1 - (it.discountPct || 0) / 100), currency),
       })),
       sellerName: sellerName.trim() || currentUser?.organization || currentUser?.name || 'Mon Entreprise',
       sellerEmail: sellerEmail.trim() || currentUser?.email || undefined,
@@ -742,14 +749,15 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
     }
 
     if (clientMode === 'new') {
+      const resolvedCountry = newClientCountry.trim() || selectedTaxCountry || currentCountryObj.name;
       const created = addClient({
         name: newClientName.trim() || newClientCompany.trim(),
         company: newClientCompany.trim() || newClientName.trim(),
-        email: newClientEmail.trim() || 'contact@client.bj',
-        phone: newClientPhone.trim() || '+229 01 00 00 00',
-        city: newClientCity.trim() || 'Cotonou',
-        country: 'Bénin',
-        taxId: newClientTaxId.trim() ? `IFU ${newClientTaxId.trim()}` : undefined,
+        email: newClientEmail.trim(),
+        phone: newClientPhone.trim(),
+        city: newClientCity.trim(),
+        country: resolvedCountry,
+        taxId: formatClientTaxId(newClientTaxId, resolvedCountry),
       });
       finalClient = created;
       finalClientId = created.id;
@@ -799,7 +807,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
         unitPrice: it.unitPrice,
         discountPct: it.discountPct || 0,
         vatRate: it.vatRate,
-        total: Math.round(it.quantity * it.unitPrice * (1 - (it.discountPct || 0) / 100)),
+        total: roundByCurrency(it.quantity * it.unitPrice * (1 - (it.discountPct || 0) / 100), currency),
       })),
       sellerName: sellerName.trim() || currentUser?.organization || currentUser?.name || 'Mon Entreprise',
       sellerEmail: sellerEmail.trim() || currentUser?.email || undefined,
@@ -1554,13 +1562,17 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
                       <div className="relative w-full">
                         <input
                           type="number"
-                          step="1"
+                          step={allowDecimals ? '0.01' : '1'}
                           min="0"
                           value={discountAmount === 0 ? '' : discountAmount}
                           placeholder="0"
                           onChange={(e) =>
                             setDiscountAmount(
-                              e.target.value === '' ? 0 : parseInt(e.target.value, 10) || 0
+                              e.target.value === ''
+                                ? 0
+                                : allowDecimals
+                                ? parseFloat(e.target.value) || 0
+                                : parseInt(e.target.value, 10) || 0
                             )
                           }
                           className="w-full pl-2.5 pr-14 py-1.5 text-xs sm:text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-right font-extrabold text-rose-600 focus:outline-none focus:ring-2 focus:ring-rose-500/20 shadow-xs"
@@ -1602,8 +1614,9 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
                 {/* Items list */}
                 <div className="space-y-3">
                   {items.map((item, index) => {
-                    const lineTotal = Math.round(
-                      (item.quantity || 0) * (item.unitPrice || 0) * (1 - (item.discountPct || 0) / 100)
+                    const lineTotal = roundByCurrency(
+                      (item.quantity || 0) * (item.unitPrice || 0) * (1 - (item.discountPct || 0) / 100),
+                      currency
                     );
 
                     return (
@@ -1689,7 +1702,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
                             </label>
                             <input
                               type="number"
-                              step="1"
+                              step={allowDecimals ? '0.01' : '1'}
                               min="0"
                               value={item.unitPrice === 0 ? '' : item.unitPrice}
                               placeholder="0"
@@ -1697,7 +1710,11 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
                                 handleUpdateItem(
                                   index,
                                   'unitPrice',
-                                  e.target.value === '' ? 0 : parseInt(e.target.value, 10) || 0
+                                  e.target.value === ''
+                                    ? 0
+                                    : allowDecimals
+                                    ? parseFloat(e.target.value) || 0
+                                    : parseInt(e.target.value, 10) || 0
                                 )
                               }
                               className="w-full px-2.5 py-1.5 text-xs sm:text-sm bg-white dark:bg-[#111622] border border-slate-200 dark:border-slate-800 rounded-xl text-right font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/20"
@@ -1886,7 +1903,14 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
                     </span>
                     <button
                       type="button"
-                      onClick={() => window.print()}
+                      onClick={() => {
+                        const omegaNative = typeof window !== 'undefined' ? (window as any).OmegaNative : undefined;
+                        if (omegaNative && typeof omegaNative.printCurrentPage === 'function') {
+                          omegaNative.printCurrentPage(`OMEGA FACTURE - ${invoiceNumber}`);
+                          return;
+                        }
+                        window.print();
+                      }}
                       className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                       title="Imprimer / PDF"
                     >
@@ -2047,8 +2071,9 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {items.map((it, idx) => {
-                          const itemTotal = Math.round(
-                            (it.quantity || 0) * (it.unitPrice || 0) * (1 - (it.discountPct || 0) / 100)
+                          const itemTotal = roundByCurrency(
+                            (it.quantity || 0) * (it.unitPrice || 0) * (1 - (it.discountPct || 0) / 100),
+                            currency
                           );
                           return (
                             <tr key={idx}>
@@ -2138,32 +2163,51 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({
                     </div>
                   )}
 
-                  {/* Totals Summary */}
+                  {/* Totals Summary (OHADA / UE compliant) */}
                   <div className="border-t border-slate-200 pt-3 space-y-1 text-right">
                     <div className="flex justify-between text-slate-600 text-xs">
-                      <span>Sous-total :</span>
+                      <span>Brut HT (Sous-total) :</span>
                       <span className="font-semibold text-slate-900">
                         {formatFCFA(totals.subtotalHT, currency)}
                       </span>
                     </div>
 
                     {totals.discountAmount > 0 && (
-                      <div className="flex justify-between text-rose-600 text-xs">
-                        <span>Remise :</span>
-                        <span className="font-semibold">
-                          - {formatFCFA(totals.discountAmount, currency)}
+                      <>
+                        <div className="flex justify-between text-rose-600 text-xs">
+                          <span>Remise globale :</span>
+                          <span className="font-semibold">
+                            - {formatFCFA(totals.discountAmount, currency)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-slate-800 text-xs font-semibold">
+                          <span>Net Commercial HT :</span>
+                          <span>{formatFCFA(totals.netHT, currency)}</span>
+                        </div>
+                      </>
+                    )}
+
+                    {totals.vatBreakdown.length > 0 ? (
+                      totals.vatBreakdown.map((v) => (
+                        <div key={v.rate} className="flex justify-between text-slate-600 text-xs">
+                          <span>
+                            {totals.vatBreakdown.length > 1
+                              ? `TVA ${v.rate}% (base ${formatFCFA(v.base, currency)}) :`
+                              : `TVA (${v.rate}%) :`}
+                          </span>
+                          <span className="font-semibold text-slate-900">
+                            {formatFCFA(v.vat, currency)}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="flex justify-between text-slate-600 text-xs">
+                        <span>TVA (0%) :</span>
+                        <span className="font-semibold text-slate-900">
+                          {formatFCFA(0, currency)}
                         </span>
                       </div>
                     )}
-
-                    <div className="flex justify-between text-slate-600 text-xs">
-                      <span>
-                        TVA ({totals.vatAmount > 0 ? `${items.find((it) => (it.vatRate || 0) > 0)?.vatRate || globalVatRate}%` : '0% Exonéré'}) :
-                      </span>
-                      <span className="font-semibold text-slate-900">
-                        {formatFCFA(totals.vatAmount, currency)}
-                      </span>
-                    </div>
 
                     <div className="flex justify-between text-sm font-extrabold text-slate-900 border-t border-slate-200 pt-1.5">
                       <span>Total TTC :</span>

@@ -94,7 +94,10 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSidebar, onNewInvoice, hid
       router.push(`/invoices/${n.invoiceId}/edit`);
     } else if (n.type === 'payment') {
       router.push('/payments');
-    } else if (n.type === 'overdue' && n.invoiceId) {
+    } else if (
+      (n.type === 'overdue' || n.type === 'due_soon' || n.type === 'due_today') &&
+      n.invoiceId
+    ) {
       const inv = invoices.find((i) => i.id === n.invoiceId);
       if (inv) setPreviewInvoice(inv);
     }
@@ -254,19 +257,24 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSidebar, onNewInvoice, hid
                           onClick={(e) => {
                             e.stopPropagation();
                             markNotificationAsRead(n.id);
-                            const phone = n.clientPhone?.replace(/[^0-9]/g, '') || '2290166889911';
+                            const linkedInv = n.invoiceId
+                              ? invoices.find((i) => i.id === n.invoiceId)
+                              : undefined;
+                            const docCurrency = linkedInv?.currency || 'FCFA';
+                            const rawPhone = n.clientPhone || linkedInv?.client?.phone || '';
+                            const phone = rawPhone.replace(/[^0-9]/g, '');
                             let text = '';
                             if (n.type === 'due_soon') {
-                              text = `Bonjour ${n.clientName || 'Cher client'}, nous vous rappelons courtoisement que la facture ${n.invoiceNumber} d'un montant de ${formatFCFA(n.remainingAmount || 0)} arrive à échéance demain (${n.dueDate || ''}). Merci de votre confiance ! OMEGA FACTURE.`;
+                              text = `Bonjour ${n.clientName || 'Cher client'}, nous vous rappelons courtoisement que la facture ${n.invoiceNumber} d'un montant de ${formatFCFA(n.remainingAmount || 0, docCurrency)} arrive à échéance demain (${n.dueDate || ''}). Merci de votre confiance !`;
                             } else if (n.type === 'due_today') {
-                              text = `Bonjour ${n.clientName || 'Cher client'}, la facture ${n.invoiceNumber} d'un montant de ${formatFCFA(n.remainingAmount || 0)} arrive à échéance aujourd'hui (${n.dueDate || ''}). Merci de bien vouloir procéder à son règlement. OMEGA FACTURE.`;
+                              text = `Bonjour ${n.clientName || 'Cher client'}, la facture ${n.invoiceNumber} d'un montant de ${formatFCFA(n.remainingAmount || 0, docCurrency)} arrive à échéance aujourd'hui (${n.dueDate || ''}). Merci de bien vouloir procéder à son règlement.`;
                             } else {
-                              text = `Bonjour ${n.clientName || 'Cher client'}, sauf erreur de notre part, la facture ${n.invoiceNumber} d'un montant restant de ${formatFCFA(n.remainingAmount || 0)} échue le ${n.dueDate || ''} reste impayée. Merci de bien vouloir procéder à la régularisation. OMEGA FACTURE.`;
+                              text = `Bonjour ${n.clientName || 'Cher client'}, sauf erreur de notre part, la facture ${n.invoiceNumber} d'un montant restant de ${formatFCFA(n.remainingAmount || 0, docCurrency)} échue le ${n.dueDate || ''} reste impayée. Merci de bien vouloir procéder à la régularisation.`;
                             }
-                            window.open(
-                              `https://wa.me/${phone}?text=${encodeURIComponent(text)}`,
-                              '_blank'
-                            );
+                            const waUrl = phone
+                              ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}`
+                              : `https://wa.me/?text=${encodeURIComponent(text)}`;
+                            window.open(waUrl, '_blank', 'noopener,noreferrer');
                           }}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 text-[11px] font-bold transition-colors shadow-2xs cursor-pointer"
                         >
@@ -391,7 +399,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSidebar, onNewInvoice, hid
 
   return (
     <>
-      <header className="sticky top-0 z-30 h-16 bg-white/80 dark:bg-[#0c1017]/80 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 px-3 sm:px-8 flex items-center justify-between min-w-0 w-full">
+      <header className="sticky top-0 z-30 min-h-[4rem] pt-[env(safe-area-inset-top)] bg-white/80 dark:bg-[#0c1017]/80 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 px-3 sm:px-8 flex items-center justify-between min-w-0 w-full">
         {/* Left: Mobile Toggle & Blue Brand Logo & Breadcrumbs */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button

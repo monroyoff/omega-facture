@@ -86,8 +86,8 @@ export default function AcceptInvitationPage() {
       setFormError('Veuillez renseigner votre prénom.');
       return;
     }
-    if (password.trim().length < 6) {
-      setFormError('Le mot de passe doit contenir au moins 6 caractères.');
+    if (password.trim().length < 8) {
+      setFormError('Le mot de passe doit contenir au moins 8 caractères.');
       return;
     }
 

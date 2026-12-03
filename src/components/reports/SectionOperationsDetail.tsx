@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 import { Invoice, InvoiceStatus } from '@/lib/types';
 import { PaymentRecord, useInvoices } from '@/lib/store/invoice-context';
-import { formatFCFA, formatDateFR } from '@/lib/money/format';
+import { formatFCFA, formatDateFR, getDueDateDiffDays } from '@/lib/money/format';
 import { StatusBadge } from '@/components/ui/Badge';
 import { downloadCSV } from '@/lib/export/csv-export';
 
@@ -39,10 +39,13 @@ export type ReportSectionType =
   | 'delay'
   | 'aging_0_30'
   | 'aging_31_60'
+  | 'aging_61_90'
+  | 'aging_90_plus'
   | 'aging_60_plus';
 
 interface SectionOperationsDetailProps {
   section: ReportSectionType | null;
+  avgPaymentDelayDays?: number | null;
   onClose: () => void;
   onViewInvoice: (invoice: Invoice) => void;
   onRelanceInvoice: (invoice: Invoice) => void;
@@ -51,12 +54,15 @@ interface SectionOperationsDetailProps {
 
 export const SectionOperationsDetail: React.FC<SectionOperationsDetailProps> = ({
   section,
+  avgPaymentDelayDays,
   onClose,
   onViewInvoice,
   onRelanceInvoice,
   onRecordPayment,
 }) => {
-  const { invoices, payments, showToast } = useInvoices();
+  const { periodInvoices, periodPayments, invoices, payments, periodLabel, showToast } = useInvoices();
+  const activeInvoices = periodInvoices || invoices;
+  const activePayments = periodPayments || payments;
   const [searchQuery, setSearchQuery] = useState('');
   const [activeSubTab, setActiveSubTab] = useState<string>('all');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -73,9 +79,9 @@ export const SectionOperationsDetail: React.FC<SectionOperationsDetailProps> = (
     switch (section) {
       case 'revenue':
         return {
-          title: "Opérations du Chiffre d'Affaires Cumulé 2026",
+          title: `Opérations du Chiffre d'Affaires (${periodLabel})`,
           subtitle:
-            "Ensemble des factures émises et validées au cours de l'exercice (hors brouillons en cours d'élaboration).",
+            "Ensemble des factures émises et validées sur la période sélectionnée (hors brouillons et devis).",
           icon: TrendingUp,
           iconBg: 'bg-brand-50 dark:bg-brand-950/40 border-brand-200 dark:border-brand-800 text-brand-600 dark:text-brand-400',
           badgeText: 'Chiffre d’affaires',
@@ -98,34 +104,50 @@ export const SectionOperationsDetail: React.FC<SectionOperationsDetailProps> = (
             "Factures réglées et délai réel constaté entre la date d'émission et la date d'encaissement effectif.",
           icon: Clock,
           iconBg: 'bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800 text-purple-600 dark:text-purple-400',
-          badgeText: 'Délai moyen : 18 jours',
+          badgeText:
+            avgPaymentDelayDays !== undefined && avgPaymentDelayDays !== null
+              ? `Délai moyen : ${avgPaymentDelayDays} jour${avgPaymentDelayDays > 1 ? 's' : ''}`
+              : 'Délai moyen : —',
           badgeBg: 'bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300',
         };
       case 'aging_0_30':
         return {
-          title: 'Balance Âgée : 0 à 30 jours (Créances saines)',
+          title: 'Balance Âgée : 0 à 30 jours (Non échues & retard ≤ 30j)',
           subtitle:
-            'Créances récentes à échéance normale, n’exigeant aucune procédure de recouvrement contentieux.',
+            "Créances non encore échues ou dépassant l'échéance de moins de 30 jours.",
           icon: AlertCircle,
           iconBg: 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400',
-          badgeText: 'Créances saines',
+          badgeText: '0 à 30 jours',
           badgeBg: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
         };
       case 'aging_31_60':
         return {
-          title: 'Balance Âgée : 31 à 60 jours (À surveiller)',
+          title: 'Balance Âgée : 31 à 60 jours de retard',
           subtitle:
-            'Factures émises entre 31 et 60 jours avec solde en attente. Une relance commerciale amiable est recommandée.',
+            "Factures échues depuis 31 à 60 jours avec solde en attente. Une relance commerciale amiable est recommandée.",
           icon: AlertTriangle,
           iconBg: 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-600 dark:text-amber-400',
-          badgeText: 'Relance recommandée',
+          badgeText: 'Relance amiable',
           badgeBg: 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300',
         };
+      case 'aging_61_90':
+        return {
+          title: 'Balance Âgée : 61 à 90 jours de retard',
+          subtitle:
+            'Factures échues depuis 61 à 90 jours. Relance ferme et suivi pré-contentieux recommandés.',
+          icon: AlertTriangle,
+          iconBg: 'bg-orange-50 dark:bg-orange-950/40 border-orange-200 dark:border-orange-800 text-orange-600 dark:text-orange-400',
+          badgeText: 'Pré-contentieux',
+          badgeBg: 'bg-orange-100 text-orange-700 dark:bg-orange-950 dark:text-orange-300',
+        };
+      case 'aging_90_plus':
       case 'aging_60_plus':
         return {
-          title: 'Balance Âgée : + de 60 jours (Contentieux)',
+          title: section === 'aging_90_plus' ? 'Balance Âgée : + de 90 jours (Contentieux)' : 'Balance Âgée : + de 60 jours (Contentieux)',
           subtitle:
-            'Factures en souffrance critique émises il y a plus de 60 jours. Procédure de mise en demeure formelle.',
+            section === 'aging_90_plus'
+              ? 'Factures en souffrance critique échues depuis plus de 90 jours. Procédure de mise en demeure formelle.'
+              : 'Factures en souffrance critique échues depuis plus de 60 jours. Procédure de mise en demeure formelle.',
           icon: ShieldAlert,
           iconBg: 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400',
           badgeText: 'Contentieux / Mise en demeure',
@@ -134,95 +156,114 @@ export const SectionOperationsDetail: React.FC<SectionOperationsDetailProps> = (
       default:
         return null;
     }
-  }, [section]);
+  }, [section, periodLabel, avgPaymentDelayDays]);
 
-  // Aging calculation based on current date
-  const getInvoiceAgeDays = (issueDate: string) => {
-    const ref = Date.now();
-    const issue = new Date(issueDate).getTime();
-    return Math.max(0, Math.floor((ref - issue) / (1000 * 60 * 60 * 24)));
+  // Retard calculé strictement depuis dueDate (0 si non échue)
+  const getOverdueDaysFromDueDate = (dueDate?: string) => {
+    if (!dueDate) return 0;
+    const diff = getDueDateDiffDays(dueDate);
+    return diff < 0 ? Math.abs(diff) : 0;
   };
 
   // Payment delay calculation for paid invoices
-  const getPaymentDelay = (invoice: Invoice): { days: number; paymentDate: string; label: string; badgeColor: string } => {
-    const matchingPayment = payments.find(
+  const getPaymentDelay = (invoice: Invoice): { days: number | null; paymentDate: string; label: string; badgeColor: string } => {
+    const matchingPayments = (payments || []).filter(
       (p) => p.invoiceId === invoice.id || p.invoiceNumber === invoice.number
     );
-    const paymentDate = matchingPayment?.date || invoice.dueDate;
-    const issueTime = new Date(invoice.issueDate).getTime();
-    const payTime = new Date(paymentDate).getTime();
-    const days = Math.max(1, Math.round((payTime - issueTime) / (1000 * 60 * 60 * 24)));
+    const latestPayDate = matchingPayments
+      .map((p) => (p.date || '').trim().slice(0, 10))
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .sort()
+      .pop();
+
+    if (!latestPayDate || !invoice.issueDate) {
+      return {
+        days: null,
+        paymentDate: '',
+        label: 'Date de règlement non renseignée',
+        badgeColor: 'bg-slate-50 text-slate-600 border-slate-200 dark:bg-slate-800/40 dark:text-slate-300',
+      };
+    }
+
+    const issueTime = new Date(`${invoice.issueDate.slice(0, 10)}T00:00:00`).getTime();
+    const payTime = new Date(`${latestPayDate}T00:00:00`).getTime();
+    const days = Math.max(0, Math.round((payTime - issueTime) / (1000 * 60 * 60 * 24)));
 
     if (days <= 7) {
-      return { days, paymentDate, label: '⚡ Règlement rapide (≤ 7j)', badgeColor: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300' };
+      return { days, paymentDate: latestPayDate, label: '⚡ Règlement rapide (≤ 7j)', badgeColor: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300' };
     }
-    if (days <= 20) {
-      return { days, paymentDate, label: '✓ Conforme UEMOA (8-20j)', badgeColor: 'bg-blue-50 text-brand-700 border-brand-200 dark:bg-brand-950/40 dark:text-brand-300' };
+    if (days <= 30) {
+      return { days, paymentDate: latestPayDate, label: '✓ Règlement standard (8-30j)', badgeColor: 'bg-blue-50 text-brand-700 border-brand-200 dark:bg-brand-950/40 dark:text-brand-300' };
     }
-    return { days, paymentDate, label: '⏳ Règlement différé (> 20j)', badgeColor: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300' };
+    return { days, paymentDate: latestPayDate, label: '⏳ Règlement différé (> 30j)', badgeColor: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300' };
   };
 
-  // Filtered invoices for the selected section (uniquement les factures réelles, hors devis)
+  // Filtered invoices for the selected section (uniquement les factures réelles de la période, hors devis)
   const isRealInvoice = (i: Invoice) => (!i.documentKind || i.documentKind === 'invoice') && !i.number.startsWith('DEV-');
 
   const sectionInvoices = useMemo(() => {
     if (!section) return [];
-    const realInvoices = invoices.filter(isRealInvoice);
+    const realInvoices = activeInvoices.filter(isRealInvoice);
 
     switch (section) {
       case 'revenue':
-        // All non-draft invoices
         return realInvoices.filter((i) => i.status !== 'draft');
 
       case 'delay':
-        // Paid invoices with recorded payment
-        return realInvoices.filter((i) => i.amountPaid > 0);
+        return realInvoices.filter((i) => i.status !== 'draft' && i.amountPaid > 0);
 
       case 'aging_0_30':
-        // Unpaid or partially paid with age <= 30 days
         return realInvoices.filter((i) => {
           if (i.status === 'draft') return false;
-          const remaining = i.total - i.amountPaid;
-          if (remaining <= 0) return false;
-          const age = getInvoiceAgeDays(i.issueDate);
-          return age <= 30;
+          if (i.total - (i.amountPaid || 0) <= 0) return false;
+          return getOverdueDaysFromDueDate(i.dueDate) <= 30;
         });
 
       case 'aging_31_60':
-        // Unpaid or partially paid with 31 <= age <= 60 days
         return realInvoices.filter((i) => {
           if (i.status === 'draft') return false;
-          const remaining = i.total - i.amountPaid;
-          if (remaining <= 0) return false;
-          const age = getInvoiceAgeDays(i.issueDate);
-          return age > 30 && age <= 60;
+          if (i.total - (i.amountPaid || 0) <= 0) return false;
+          const d = getOverdueDaysFromDueDate(i.dueDate);
+          return d > 30 && d <= 60;
+        });
+
+      case 'aging_61_90':
+        return realInvoices.filter((i) => {
+          if (i.status === 'draft') return false;
+          if (i.total - (i.amountPaid || 0) <= 0) return false;
+          const d = getOverdueDaysFromDueDate(i.dueDate);
+          return d > 60 && d <= 90;
+        });
+
+      case 'aging_90_plus':
+        return realInvoices.filter((i) => {
+          if (i.status === 'draft') return false;
+          if (i.total - (i.amountPaid || 0) <= 0) return false;
+          return getOverdueDaysFromDueDate(i.dueDate) > 90;
         });
 
       case 'aging_60_plus':
-        // Unpaid or partially paid with age > 60 days
         return realInvoices.filter((i) => {
           if (i.status === 'draft') return false;
-          const remaining = i.total - i.amountPaid;
-          if (remaining <= 0) return false;
-          const age = getInvoiceAgeDays(i.issueDate);
-          return age > 60;
+          if (i.total - (i.amountPaid || 0) <= 0) return false;
+          return getOverdueDaysFromDueDate(i.dueDate) > 60;
         });
 
       default:
         return [];
     }
-  }, [section, invoices]);
+  }, [section, activeInvoices]);
 
-  // Specific for recovery section: either payments or invoices with remaining balance
+  // Specific for recovery section: either payments or invoices with remaining balance on active period
   const recoveryPayments = useMemo(() => {
-    return payments;
-  }, [payments]);
+    return activePayments;
+  }, [activePayments]);
 
   const recoveryPendingInvoices = useMemo(() => {
-    return invoices
+    return activeInvoices
       .filter(isRealInvoice)
       .filter((i) => i.status !== 'draft' && i.total - (i.amountPaid || 0) > 0);
-  }, [invoices]);
+  }, [activeInvoices]);
 
   // Search filtered items
   const displayedInvoices = useMemo(() => {
@@ -712,7 +753,7 @@ export const SectionOperationsDetail: React.FC<SectionOperationsDetailProps> = (
                 ) : (
                   displayedInvoices.map((inv) => {
                     const remaining = Math.max(0, inv.total - inv.amountPaid);
-                    const ageDays = getInvoiceAgeDays(inv.issueDate);
+                    const overdueDays = getOverdueDaysFromDueDate(inv.dueDate);
                     const delayInfo = section === 'delay' ? getPaymentDelay(inv) : null;
                     const isSelected = selectedIds.includes(inv.id);
 
@@ -763,15 +804,19 @@ export const SectionOperationsDetail: React.FC<SectionOperationsDetailProps> = (
                             <span
                               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${delayInfo.badgeColor}`}
                             >
-                              {delayInfo.days} {delayInfo.days > 1 ? 'jours' : 'jour'}
+                              {delayInfo.days === null
+                                ? '—'
+                                : `${delayInfo.days} ${delayInfo.days > 1 ? 'jours' : 'jour'}`}
                             </span>
                           ) : (
                             <div className="text-slate-600 dark:text-slate-400">
                               <span className="font-medium text-slate-900 dark:text-white">
-                                {ageDays} {ageDays > 1 ? 'jours' : 'jour'}
+                                {overdueDays > 0
+                                  ? `+${overdueDays} ${overdueDays > 1 ? 'jours' : 'jour'}`
+                                  : 'À échoir'}
                               </span>
                               <span className="text-[11px] text-slate-400 block">
-                                depuis l’émission
+                                {overdueDays > 0 ? 'après échéance' : 'non échue'}
                               </span>
                             </div>
                           )}

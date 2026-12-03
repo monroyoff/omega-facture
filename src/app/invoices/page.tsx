@@ -81,7 +81,7 @@ export default function InvoicesListPage() {
         activePath="/invoices"
       />
 
-      <div className="lg:pl-72 flex flex-col flex-1">
+      <div className="lg:pl-72 flex flex-col flex-1 min-w-0 w-full overflow-x-hidden">
         <Header
           onOpenSidebar={() => setSidebarOpen(true)}
           onNewInvoice={(kind) => openCreateModal(kind || 'invoice')}

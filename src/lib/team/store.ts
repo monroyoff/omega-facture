@@ -260,10 +260,9 @@ export interface ResolvedCompanyAccess {
 export async function resolveUserCompanyAccess(user: User): Promise<ResolvedCompanyAccess | null> {
   const admin = getSupabaseAdmin();
   const appMeta = (user.app_metadata || {}) as Record<string, any>;
-  const userMeta = (user.user_metadata || {}) as Record<string, any>;
 
-  // 1. Priorité : si l'utilisateur est membre actif d'une équipe (app_metadata.team_company_id)
-  const linkedCompanyId = (appMeta.team_company_id || userMeta.team_company_id || '').trim();
+  // 1. Priorité : rattachement signé côté serveur uniquement (app_metadata.team_company_id — jamais user_metadata modifiable par le client)
+  const linkedCompanyId = String(appMeta.team_company_id || '').trim();
   if (linkedCompanyId && linkedCompanyId.length === 36) {
     const { data: comp } = await admin.from('companies').select('*').eq('id', linkedCompanyId).maybeSingle();
     if (comp) {
@@ -281,14 +280,17 @@ export async function resolveUserCompanyAccess(user: User): Promise<ResolvedComp
         };
       }
 
+      const effectivePlan = isPlanActive(comp.subscription_plan, comp.subscription_status);
+      const maxUsers = getCompanyPlanMaxUsers(effectivePlan);
       const team = await getCompanyTeam(comp.id, comp);
-      const member = team.members.find(
+      const memberIdx = team.members.findIndex(
         (m) => m.id === user.id || (user.email && m.email.toLowerCase() === user.email.toLowerCase())
       );
+      const member = memberIdx >= 0 ? team.members[memberIdx] : null;
 
-      if (member && member.status === 'active') {
+      // Si l'abonnement a expiré (ex: retour en Plan Gratuit 1 siège max), les membres hors quota perdent l'accès
+      if (member && member.status === 'active' && memberIdx < maxUsers) {
         const role = normalizeTeamRole(member.role);
-        const effectivePlan = isPlanActive(comp.subscription_plan, comp.subscription_status);
         return {
           companyId: comp.id,
           company: comp,
@@ -296,7 +298,7 @@ export async function resolveUserCompanyAccess(user: User): Promise<ResolvedComp
           roleLabel: TEAM_ROLE_LABELS[role],
           isOwner: false,
           effectivePlan,
-          maxUsers: getCompanyPlanMaxUsers(effectivePlan),
+          maxUsers,
           permissions: getRolePermissions(role),
         };
       }
@@ -326,8 +328,8 @@ export async function resolveUserCompanyAccess(user: User): Promise<ResolvedComp
     };
   }
 
-  // 3. Fallback historique par email de société
-  if (user.email) {
+  // 3. Fallback historique par email de société (uniquement si l'email de l'utilisateur est confirmé)
+  if (user.email && user.email_confirmed_at) {
     const { data: ownedByEmail } = await admin
       .from('companies')
       .select('*')
@@ -358,7 +360,7 @@ export async function resolveUserCompanyAccess(user: User): Promise<ResolvedComp
 
 /**
  * Vérifie strictement qu'un utilisateur authentifié est autorisé à accéder à targetCompanyId
- * (en tant que propriétaire OU membre actif vérifié).
+ * (en tant que propriétaire OU membre actif vérifié dans la limite du forfait actif).
  */
 export async function verifyCompanyMembership(
   user: User,
@@ -369,6 +371,7 @@ export async function verifyCompanyMembership(
   if (!comp) return null;
 
   const effectivePlan = isPlanActive(comp.subscription_plan, comp.subscription_status);
+  const maxUsers = getCompanyPlanMaxUsers(effectivePlan);
 
   // Cas 1 : Propriétaire direct
   if (comp.user_id === user.id) {
@@ -379,18 +382,19 @@ export async function verifyCompanyMembership(
       roleLabel: TEAM_ROLE_LABELS.owner,
       isOwner: true,
       effectivePlan,
-      maxUsers: getCompanyPlanMaxUsers(effectivePlan),
+      maxUsers,
       permissions: getRolePermissions('owner'),
     };
   }
 
-  // Cas 2 : Membre actif dans l'équipe de cette société
+  // Cas 2 : Membre actif dans l'équipe de cette société (dans la limite des sièges actifs du forfait)
   const team = await getCompanyTeam(comp.id, comp);
-  const member = team.members.find(
+  const memberIdx = team.members.findIndex(
     (m) => m.id === user.id || (user.email && m.email.toLowerCase() === user.email.toLowerCase())
   );
+  const member = memberIdx >= 0 ? team.members[memberIdx] : null;
 
-  if (member && member.status === 'active') {
+  if (member && member.status === 'active' && memberIdx < maxUsers) {
     const role = normalizeTeamRole(member.role);
     return {
       companyId: comp.id,
@@ -399,7 +403,7 @@ export async function verifyCompanyMembership(
       roleLabel: TEAM_ROLE_LABELS[role],
       isOwner: false,
       effectivePlan,
-      maxUsers: getCompanyPlanMaxUsers(effectivePlan),
+      maxUsers,
       permissions: getRolePermissions(role),
     };
   }

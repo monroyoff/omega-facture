@@ -51,6 +51,43 @@ export const ShareDocumentModal: React.FC<ShareDocumentModalProps> = ({
 
   const docLabel = isQuote ? 'Devis' : 'Facture';
 
+  const buildShareMessage = (
+    targetInv: Invoice,
+    targetChannel: 'whatsapp' | 'email',
+    quoteMode: boolean
+  ): string => {
+    const orgName =
+      targetInv.sellerName || currentUser?.organization || currentUser?.name || 'Mon Entreprise';
+    const clientDisplayName = targetInv.client?.name || targetInv.client?.company || 'Cher Client';
+    const docCurrency = targetInv.currency === 'XOF' ? 'FCFA' : targetInv.currency || 'FCFA';
+    const isEuro = docCurrency.toUpperCase() === 'EUR' || docCurrency === '€';
+    const paymentMethodsText = isEuro
+      ? 'Virement bancaire (SEPA / IBAN) ou carte bancaire'
+      : 'Mobile Money (MTN, Moov, Wave, Orange) ou Virement bancaire';
+    const remaining = Math.max(0, targetInv.total - (targetInv.amountPaid || 0));
+
+    if (quoteMode) {
+      if (targetChannel === 'whatsapp') {
+        return `Bonjour ${clientDisplayName},\n\nVoici le récapitulatif de votre devis estimatif *${targetInv.number}* d'un montant de *${formatFCFA(targetInv.total, docCurrency)}* émis par *${orgName}*.\n\n📅 Validité de l'offre : jusqu'au ${formatDateFR(targetInv.dueDate)}.\n\nPour valider votre commande, merci de nous confirmer votre accord (le PDF officiel peut être joint directement à votre réponse si besoin).\n\nRestant à votre entière disposition,\nBien cordialement,\n*${orgName}*`;
+      }
+      return `Bonjour ${clientDisplayName},\n\nNous vous prions de bien vouloir trouver ci-dessous les détails de votre devis estimatif N° ${targetInv.number} :\n\n• Destinataire : ${targetInv.client?.company || targetInv.client?.name}\n• Date d'émission : ${formatDateFR(targetInv.issueDate)}\n• Validité de l'offre : jusqu'au ${formatDateFR(targetInv.dueDate)}\n• Montant Total TTC : ${formatFCFA(targetInv.total, docCurrency)}\n\nPour confirmer ce devis et engager la prestation, merci de nous retourner votre accord daté et signé.\n\nNous restons à votre entière disposition pour tout renseignement complémentaire.\n\nBien cordialement,\n${orgName}`;
+    }
+
+    if (targetChannel === 'whatsapp') {
+      const soldeTextWA =
+        remaining > 0
+          ? `\n💰 Solde restant à régler : *${formatFCFA(remaining, docCurrency)}*`
+          : `\n✅ Facture intégralement soldée (${formatFCFA(targetInv.amountPaid || targetInv.total, docCurrency)})`;
+      return `Bonjour ${clientDisplayName},\n\nVoici le récapitulatif de votre facture *${targetInv.number}* d'un montant total de *${formatFCFA(targetInv.total, docCurrency)}* émise par *${orgName}*.${soldeTextWA}\n📅 Date d'échéance : ${formatDateFR(targetInv.dueDate)}\n\n💳 Règlement accepté par ${paymentMethodsText}.\n\nMerci de votre confiance !\nBien cordialement,\n*${orgName}*`;
+    }
+
+    const soldeTextMail =
+      remaining > 0
+        ? `\n• Solde restant dû : ${formatFCFA(remaining, docCurrency)} (Échéance : ${formatDateFR(targetInv.dueDate)})`
+        : `\n• Statut : Facture soldée (Règlement reçu : ${formatFCFA(targetInv.amountPaid || targetInv.total, docCurrency)})`;
+    return `Bonjour ${clientDisplayName},\n\nNous vous prions de bien vouloir trouver ci-dessous le récapitulatif de votre facture N° ${targetInv.number} :\n\n• Client : ${targetInv.client?.company || targetInv.client?.name}\n• Date d'émission : ${formatDateFR(targetInv.issueDate)}\n• Montant Total TTC : ${formatFCFA(targetInv.total, docCurrency)}${soldeTextMail}\n\nModalités de règlement : ${paymentMethodsText}.\n\nEn vous remerciant pour votre confiance.\n\nBien cordialement,\n${orgName}`;
+  };
+
   // Synchronisation des données à l'ouverture de la modale
   useEffect(() => {
     if (!isOpen || !invoice) return;
@@ -59,91 +96,21 @@ export const ShareDocumentModal: React.FC<ShareDocumentModalProps> = ({
     setCopied(false);
     setFeedback(null);
 
-    const clientPhone = invoice.client?.phone || '';
-    const clientEmail = invoice.client?.email || '';
-    setRecipientPhone(clientPhone);
-    setRecipientEmail(clientEmail);
+    setRecipientPhone(invoice.client?.phone || '');
+    setRecipientEmail(invoice.client?.email || '');
 
     const orgName = invoice.sellerName || currentUser?.organization || currentUser?.name || 'Mon Entreprise';
-    const clientDisplayName = invoice.client?.name || invoice.client?.company || 'Cher Client';
-    const remaining = Math.max(0, invoice.total - (invoice.amountPaid || 0));
-
-    if (isQuote) {
-      // 1. Devis
-      setEmailSubject(`[DEVIS] ${invoice.number} — ${invoice.client?.company || invoice.client?.name || orgName}`);
-      
-      if (defaultChannel === 'whatsapp') {
-        setCustomMessage(
-          `Bonjour ${clientDisplayName},\n\nVeuillez trouver ci-joint votre devis estimatif *${invoice.number}* d'un montant de *${formatFCFA(invoice.total)}* émis par *${orgName}*.\n\n📅 Validité de l'offre : 30 jours (jusqu'au ${formatDateFR(invoice.dueDate)}).\n\nPour valider votre commande, vous pouvez nous retourner ce devis avec la mention manuscrite « Bon pour accord » ou nous contacter directement.\n\nRestant à votre entière disposition,\nBien cordialement,\n*${orgName}*`
-        );
-      } else {
-        setCustomMessage(
-          `Bonjour ${clientDisplayName},\n\nNous vous prions de bien vouloir trouver ci-dessous les détails de votre devis estimatif N° ${invoice.number} :\n\n• Destinataire : ${invoice.client?.company || invoice.client?.name}\n• Date d'émission : ${formatDateFR(invoice.issueDate)}\n• Validité de l'offre : 30 jours (jusqu'au ${formatDateFR(invoice.dueDate)})\n• Montant Total TTC : ${formatFCFA(invoice.total)}\n\nPour confirmer ce devis et engager la prestation, merci de nous retourner votre accord daté et signé.\n\nNous restons à votre entière disposition pour tout renseignement complémentaire.\n\nBien cordialement,\n${orgName}`
-        );
-      }
-    } else {
-      // 2. Facture
-      setEmailSubject(`[FACTURE] ${invoice.number} — ${invoice.client?.company || invoice.client?.name || orgName}`);
-      const soldeTextWA =
-        remaining > 0
-          ? `\n💰 Solde restant à régler : *${formatFCFA(remaining)}*`
-          : `\n✅ Facture intégralement soldée (${formatFCFA(invoice.amountPaid || invoice.total)})`;
-
-      const soldeTextMail =
-        remaining > 0
-          ? `\n• Solde restant dû : ${formatFCFA(remaining)} (Échéance : ${formatDateFR(invoice.dueDate)})`
-          : `\n• Statut : Facture soldée (Règlement reçu : ${formatFCFA(invoice.amountPaid || invoice.total)})`;
-
-      if (defaultChannel === 'whatsapp') {
-        setCustomMessage(
-          `Bonjour ${clientDisplayName},\n\nVeuillez trouver ci-joint votre facture *${invoice.number}* d'un montant total de *${formatFCFA(invoice.total)}* émise par *${orgName}*.${soldeTextWA}\n📅 Date d'échéance : ${formatDateFR(invoice.dueDate)}\n\n💳 Règlement accepté par Mobile Money (MTN, Moov, Wave) ou Virement bancaire.\n\nMerci de votre confiance !\nBien cordialement,\n*${orgName}*`
-        );
-      } else {
-        setCustomMessage(
-          `Bonjour ${clientDisplayName},\n\nNous vous prions de bien vouloir trouver ci-dessous le récapitulatif de votre facture N° ${invoice.number} :\n\n• Client : ${invoice.client?.company || invoice.client?.name}\n• Date d'émission : ${formatDateFR(invoice.issueDate)}\n• Montant Total TTC : ${formatFCFA(invoice.total)}${soldeTextMail}\n\nModalités de règlement : Mobile Money (MTN, Moov, Wave), Virement bancaire ou Chèque.\n\nEn vous remerciant pour votre confiance.\n\nBien cordialement,\n${orgName}`
-        );
-      }
-    }
+    setEmailSubject(
+      `[${isQuote ? 'DEVIS' : 'FACTURE'}] ${invoice.number} — ${invoice.client?.company || invoice.client?.name || orgName}`
+    );
+    setCustomMessage(buildShareMessage(invoice, defaultChannel, isQuote));
   }, [isOpen, invoice, defaultChannel, isQuote, currentUser]);
 
   // Bascule dynamique de message lors du changement de canal
   const handleSelectChannel = (newChannel: 'whatsapp' | 'email') => {
     setChannel(newChannel);
     if (!invoice) return;
-
-    const orgName = invoice.sellerName || currentUser?.organization || currentUser?.name || 'Mon Entreprise';
-    const clientDisplayName = invoice.client?.name || invoice.client?.company || 'Cher Client';
-    const remaining = Math.max(0, invoice.total - (invoice.amountPaid || 0));
-
-    if (newChannel === 'whatsapp') {
-      if (isQuote) {
-        setCustomMessage(
-          `Bonjour ${clientDisplayName},\n\nVeuillez trouver ci-joint votre devis estimatif *${invoice.number}* d'un montant de *${formatFCFA(invoice.total)}* émis par *${orgName}*.\n\n📅 Validité de l'offre : 30 jours (jusqu'au ${formatDateFR(invoice.dueDate)}).\n\nPour valider votre commande, vous pouvez nous retourner ce devis avec la mention manuscrite « Bon pour accord » ou nous contacter directement.\n\nRestant à votre entière disposition,\nBien cordialement,\n*${orgName}*`
-        );
-      } else {
-        const soldeTextWA =
-          remaining > 0
-            ? `\n💰 Solde restant à régler : *${formatFCFA(remaining)}*`
-            : `\n✅ Facture intégralement soldée (${formatFCFA(invoice.amountPaid || invoice.total)})`;
-        setCustomMessage(
-          `Bonjour ${clientDisplayName},\n\nVeuillez trouver ci-joint votre facture *${invoice.number}* d'un montant total de *${formatFCFA(invoice.total)}* émise par *${orgName}*.${soldeTextWA}\n📅 Date d'échéance : ${formatDateFR(invoice.dueDate)}\n\n💳 Règlement accepté par Mobile Money (MTN, Moov, Wave) ou Virement bancaire.\n\nMerci de votre confiance !\nBien cordialement,\n*${orgName}*`
-        );
-      }
-    } else {
-      if (isQuote) {
-        setCustomMessage(
-          `Bonjour ${clientDisplayName},\n\nNous vous prions de bien vouloir trouver ci-dessous les détails de votre devis estimatif N° ${invoice.number} :\n\n• Destinataire : ${invoice.client?.company || invoice.client?.name}\n• Date d'émission : ${formatDateFR(invoice.issueDate)}\n• Validité de l'offre : 30 jours (jusqu'au ${formatDateFR(invoice.dueDate)})\n• Montant Total TTC : ${formatFCFA(invoice.total)}\n\nPour confirmer ce devis et engager la prestation, merci de nous retourner votre accord daté et signé.\n\nNous restons à votre entière disposition pour tout renseignement complémentaire.\n\nBien cordialement,\n${orgName}`
-        );
-      } else {
-        const soldeTextMail =
-          remaining > 0
-            ? `\n• Solde restant dû : ${formatFCFA(remaining)} (Échéance : ${formatDateFR(invoice.dueDate)})`
-            : `\n• Statut : Facture soldée (Règlement reçu : ${formatFCFA(invoice.amountPaid || invoice.total)})`;
-        setCustomMessage(
-          `Bonjour ${clientDisplayName},\n\nNous vous prions de bien vouloir trouver ci-dessous le récapitulatif de votre facture N° ${invoice.number} :\n\n• Client : ${invoice.client?.company || invoice.client?.name}\n• Date d'émission : ${formatDateFR(invoice.issueDate)}\n• Montant Total TTC : ${formatFCFA(invoice.total)}${soldeTextMail}\n\nModalités de règlement : Mobile Money (MTN, Moov, Wave), Virement bancaire ou Chèque.\n\nEn vous remerciant pour votre confiance.\n\nBien cordialement,\n${orgName}`
-        );
-      }
-    }
+    setCustomMessage(buildShareMessage(invoice, newChannel, isQuote));
   };
 
   // Fermeture par touche Escape
@@ -164,7 +131,7 @@ export const ShareDocumentModal: React.FC<ShareDocumentModalProps> = ({
     const url = cleanPhone
       ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(customMessage)}`
       : `https://wa.me/?text=${encodeURIComponent(customMessage)}`;
-    window.open(url, '_blank');
+    window.open(url, '_blank', 'noopener,noreferrer');
     setFeedback('Ouverture de WhatsApp...');
     setTimeout(() => setFeedback(null), 3000);
     showToast({
@@ -179,7 +146,7 @@ export const ShareDocumentModal: React.FC<ShareDocumentModalProps> = ({
   const handleSendEmail = () => {
     const cleanEmail = recipientEmail.trim();
     const mailto = `mailto:${encodeURIComponent(cleanEmail)}?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(customMessage)}`;
-    window.open(mailto, '_blank');
+    window.open(mailto, '_blank', 'noopener,noreferrer');
     setFeedback('Ouverture de votre messagerie email...');
     setTimeout(() => setFeedback(null), 3000);
     showToast({
@@ -262,7 +229,7 @@ export const ShareDocumentModal: React.FC<ShareDocumentModalProps> = ({
           </div>
           <div className="flex items-center gap-3">
             <span className="text-slate-500">
-              Montant : <strong className="text-emerald-600 dark:text-emerald-400 font-bold">{formatFCFA(invoice.total)}</strong>
+              Montant : <strong className="text-emerald-600 dark:text-emerald-400 font-bold">{formatFCFA(invoice.total, invoice.currency)}</strong>
             </span>
             <span className="text-slate-400">•</span>
             <span className="text-slate-500">

@@ -1,134 +1,161 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { confirmFedaPayTransaction } from '@/lib/payments/fedapay';
-import { createClient } from '@supabase/supabase-js';
+import {
+  getAuthenticatedUser,
+  getSupabaseAdmin,
+  resolveUserCompanyAccess,
+  verifyCompanyMembership,
+} from '@/lib/team/store';
+import {
+  claimPaymentTransactionOnce,
+  computeExtendedExpiry,
+  logSubscriptionBillingReceipt,
+  normalizePaidPlan,
+  resolveVerifiedDurationFromAmount,
+} from '@/lib/payments/idempotency';
 
 export const dynamic = 'force-dynamic';
 
-function getSupabaseServerClient() {
-  const supabaseUrl =
-    process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://nqazzedahsebuyvxjbvw.supabase.co';
-  const supabaseKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    '';
-  return createClient(supabaseUrl, supabaseKey);
-}
-
 /**
  * Route POST /api/payments/fedapay/verify
- * Vérifie l'état d'une transaction FedaPay et active l'abonnement ou solde la facture
+ * Vérifie strictement auprès de l'API FedaPay une transaction réelle, contrôle le montant payé,
+ * garantit l'anti-rejeu atomique et active l'abonnement pour l'entreprise authentifiée uniquement.
  */
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json().catch(() => ({}));
-    const transactionId = body.transactionId || body.id || body.token || '';
-    const requestedPlan = body.plan || '';
-    const companyId = body.companyId || '';
-    const userId = body.userId || '';
-
-    if (!transactionId && !requestedPlan) {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
       return NextResponse.json(
-        { success: false, error: 'Transaction ID ou plan manquant.' },
+        { success: false, error: 'Authentification requise pour vérifier un paiement.' },
+        { status: 401 }
+      );
+    }
+
+    const body = await req.json().catch(() => ({}));
+    const transactionId = String(body.transactionId || body.id || '').trim();
+
+    if (!transactionId || !/^\d+$/.test(transactionId)) {
+      return NextResponse.json(
+        { success: false, error: 'Identifiant de transaction FedaPay valide requis.' },
         { status: 400 }
       );
     }
 
-    let isConfirmed = false;
-    let transactionAmount = body.amount ? Number(body.amount) : 0;
-    let confirmedPlan = requestedPlan || '';
-    let transactionStatus = 'pending';
-    let customMeta: any = {};
+    // 1. Interrogation serveur-à-serveur obligatoire de FedaPay (zéro bypass, zéro test_)
+    const verifyRes = await confirmFedaPayTransaction(transactionId);
+    const txStatus = String(verifyRes.status || 'pending').toLowerCase();
+    const isApproved = verifyRes.success && (txStatus === 'approved' || txStatus === 'transferred');
 
-    // 1. Interrogation de l'API FedaPay si un ID est fourni
-    if (transactionId) {
-      const verifyRes = await confirmFedaPayTransaction(transactionId);
-      transactionStatus = verifyRes.status || 'pending';
-      customMeta = verifyRes.customMetadata || {};
-      if (customMeta?.plan) {
-        confirmedPlan = customMeta.plan;
-      }
-      if (verifyRes.amount) {
-        transactionAmount = verifyRes.amount;
-      }
-
-      if (verifyRes.success || verifyRes.status === 'approved' || String(transactionId).startsWith('test_')) {
-        isConfirmed = true;
-        transactionStatus = 'completed';
-      }
-    } else if (requestedPlan) {
-      isConfirmed = true;
-      transactionStatus = 'completed';
+    if (!isApproved) {
+      return NextResponse.json(
+        {
+          success: false,
+          status: txStatus,
+          error: 'Transaction non confirmée par FedaPay.',
+        },
+        { status: 402 }
+      );
     }
 
-    // Détermination rigoureuse du plan :
-    // 1. Priorité au plan explicitement configuré dans les métadonnées ou la requête
-    if (customMeta?.plan === 'business' || customMeta?.plan === 'pro') {
-      confirmedPlan = customMeta.plan;
-    } else if (requestedPlan === 'business' || requestedPlan === 'pro') {
-      confirmedPlan = requestedPlan;
-    } else if (transactionAmount >= 15000) {
-      confirmedPlan = 'business';
-    } else {
-      confirmedPlan = 'pro';
+    const customMeta = (verifyRes.customMetadata || {}) as Record<string, any>;
+    const paidAmount = Math.round(Number(verifyRes.amount || 0));
+
+    // 2. Déterminer l'entreprise autorisée pour l'utilisateur authentifié
+    const metaCompanyId = String(customMeta.company_id || customMeta.companyId || '').trim();
+    const access =
+      metaCompanyId.length === 36
+        ? await verifyCompanyMembership(user, metaCompanyId)
+        : await resolveUserCompanyAccess(user);
+
+    if (!access) {
+      return NextResponse.json(
+        { success: false, error: 'Transaction non rattachée à votre entreprise.' },
+        { status: 403 }
+      );
     }
 
-    if (!isConfirmed) {
+    if (metaCompanyId && metaCompanyId.length === 36 && metaCompanyId !== access.companyId) {
+      return NextResponse.json(
+        { success: false, error: 'Incohérence d’entreprise sur la transaction.' },
+        { status: 403 }
+      );
+    }
+
+    // 3. Déterminer et vérifier strictement le plan + montant réellement encaissé
+    const confirmedPlan =
+      normalizePaidPlan(customMeta.plan) ||
+      (paidAmount >= 15000 ? 'business' : paidAmount >= 5000 ? 'pro' : null);
+
+    if (!confirmedPlan) {
+      return NextResponse.json(
+        { success: false, error: 'Montant encaissé insuffisant pour activer un abonnement.' },
+        { status: 400 }
+      );
+    }
+
+    const verifiedTier = resolveVerifiedDurationFromAmount(
+      confirmedPlan,
+      paidAmount,
+      customMeta.duration || customMeta.months
+    );
+
+    if (!verifiedTier) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Montant payé (${paidAmount} FCFA) inférieur au tarif officiel du plan ${confirmedPlan.toUpperCase()}.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    // 4. Verrou anti-rejeu atomique : si le webhook a déjà activé cette transaction, retourner succès idempotent sans re-prolonger
+    const claimed = await claimPaymentTransactionOnce('fedapay', transactionId, {
+      companyId: access.companyId,
+      userId: user.id,
+      plan: confirmedPlan,
+      amount: paidAmount,
+      durationDays: verifiedTier.durationDays,
+      source: 'verify',
+    });
+
+    const admin = getSupabaseAdmin();
+
+    if (!claimed) {
+      const { data: comp } = await admin
+        .from('companies')
+        .select('subscription_plan, subscription_status')
+        .eq('id', access.companyId)
+        .maybeSingle();
+
+      const existingExpiry =
+        comp?.subscription_status?.includes('expires:')
+          ? comp.subscription_status.split('expires:')[1]
+          : undefined;
+
       return NextResponse.json({
-        success: false,
-        status: transactionStatus,
-        error: 'Paiement non confirmé par FedaPay.',
+        success: true,
+        alreadyProcessed: true,
+        status: 'completed',
+        plan: comp?.subscription_plan || confirmedPlan,
+        durationDays: verifiedTier.durationDays,
+        expiresAt: existingExpiry,
+        amount: paidAmount,
+        message: 'Abonnement déjà validé et actif pour cette transaction.',
       });
     }
 
-    // 2. Mise à jour de la société dans Supabase
-    const supabase = getSupabaseServerClient();
-    let targetCompanyId = companyId;
-
-    if (!targetCompanyId || targetCompanyId.length !== 36) {
-      if (userId && userId.length === 36) {
-        const { data: comp } = await supabase
-          .from('companies')
-          .select('id')
-          .eq('user_id', userId)
-          .maybeSingle();
-        if (comp?.id) targetCompanyId = comp.id;
-      }
-    }
-
-    if (!targetCompanyId) {
-      targetCompanyId = 'c0000000-0000-0000-0000-000000000003';
-    }
-
-    // Détermination rigoureuse de la durée d'abonnement en jours
-    let durationDays = 30;
-    if (body.durationDays && Number(body.durationDays) > 0) {
-      durationDays = Number(body.durationDays);
-    } else if (customMeta?.duration_days && Number(customMeta.duration_days) > 0) {
-      durationDays = Number(customMeta.duration_days);
-    } else if (customMeta?.duration === '1y' || customMeta?.months === '12') {
-      durationDays = 365;
-    } else if (customMeta?.duration === '6m' || customMeta?.months === '6') {
-      durationDays = 180;
-    } else if (customMeta?.duration === '3m' || customMeta?.months === '3') {
-      durationDays = 90;
-    } else if (confirmedPlan === 'business') {
-      if (transactionAmount >= 140000) durationDays = 365; // 1 an Business (162 000 FCFA)
-      else if (transactionAmount >= 70000) durationDays = 180; // 6 mois Business (81 000 FCFA)
-      else if (transactionAmount >= 35000) durationDays = 90; // 3 mois Business (40 500 FCFA)
-      else durationDays = 30; // 1 mois Business (15 000 FCFA)
-    } else {
-      // Plan Pro
-      if (transactionAmount >= 45000) durationDays = 365; // 1 an Pro (54 000 FCFA)
-      else if (transactionAmount >= 22000) durationDays = 180; // 6 mois Pro (27 000 FCFA)
-      else if (transactionAmount >= 11000) durationDays = 90; // 3 mois Pro (13 500 FCFA)
-      else durationDays = 30; // 1 mois Pro (5 000 FCFA ou test 100 FCFA)
-    }
-
+    // 5. Prolongation sans perte des jours restants + mise à jour via service_role uniquement
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString();
+    const expiresAt = computeExtendedExpiry(
+      access.company?.subscription_status,
+      access.company?.subscription_plan,
+      confirmedPlan,
+      verifiedTier.durationDays
+    );
     const subscriptionStatus = `active|expires:${expiresAt}`;
 
-    await supabase
+    const { error: updateErr } = await admin
       .from('companies')
       .update({
         subscription_plan: confirmedPlan,
@@ -136,51 +163,47 @@ export async function POST(req: NextRequest) {
         subscription_updated_at: now.toISOString(),
         updated_at: now.toISOString(),
       } as any)
-      .eq('id', targetCompanyId);
+      .eq('id', access.companyId);
 
-    // 3. Enregistrement dans la table payments
-    try {
-      await supabase.from('payments').insert({
-        company_id: targetCompanyId,
-        amount: transactionAmount || (confirmedPlan === 'business' ? 15000 : 5000),
-        method: 'mobile_money',
-        reference: `FedaPay: ${transactionId || 'CONFIRMED'} (Abonnement ${confirmedPlan.toUpperCase()} ${durationDays}j)`,
-        payment_date: new Date().toISOString().split('T')[0],
-        notes: `Validation officielle FedaPay • Abonnement ${confirmedPlan.toUpperCase()} (${durationDays} jours jusqu'au ${expiresAt.split('T')[0]}) OMEGA FACTURE`,
-      } as any);
-    } catch (e) {
-      console.warn('[Verify Route FedaPay] Erreur enregistrement payment log :', e);
+    if (updateErr) {
+      throw updateErr;
     }
+
+    // Archivage du reçu SaaS hors de public.payments (ne pollue pas le CA client)
+    await logSubscriptionBillingReceipt(access.companyId, 'fedapay', transactionId, {
+      plan: confirmedPlan,
+      duration: verifiedTier.duration,
+      durationDays: verifiedTier.durationDays,
+      amount: paidAmount,
+      expiresAt,
+      userId: user.id,
+      source: 'verify',
+    });
 
     return NextResponse.json({
       success: true,
       status: 'completed',
       plan: confirmedPlan,
-      durationDays,
+      durationDays: verifiedTier.durationDays,
       expiresAt,
-      amount: transactionAmount,
-      message: `Abonnement ${confirmedPlan.toUpperCase()} activé avec succès (${durationDays} jours).`,
+      amount: paidAmount,
+      message: `Abonnement ${confirmedPlan.toUpperCase()} activé avec succès (${verifiedTier.durationDays} jours).`,
     });
   } catch (error: any) {
-    console.error('[API Verify FedaPay] Erreur :', error);
+    console.error('[API Verify FedaPay] Erreur :', error?.message || error);
     return NextResponse.json(
-      { success: false, error: error.message || 'Erreur interne de vérification FedaPay.' },
+      { success: false, error: 'Erreur interne lors de la vérification du paiement.' },
       { status: 500 }
     );
   }
 }
 
 /**
- * Route GET /api/payments/fedapay/verify?id=123
+ * GET désactivé pour empêcher l'énumération non authentifiée des transactions FedaPay.
  */
-export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const id = searchParams.get('id') || searchParams.get('transaction_id') || searchParams.get('token') || '';
-  if (!id) {
-    return NextResponse.json({ error: 'ID de transaction FedaPay requis' }, { status: 400 });
-  }
-
-  const result = await confirmFedaPayTransaction(id);
-  return NextResponse.json(result);
+export async function GET() {
+  return NextResponse.json(
+    { success: false, error: 'Méthode non autorisée. Utilisez POST avec authentification.' },
+    { status: 405 }
+  );
 }
-

@@ -47,7 +47,7 @@ export const PricingSection: React.FC = () => {
               <ul className="space-y-1.5 sm:space-y-3 text-xs sm:text-sm text-gray-600 dark:text-gray-300 mb-4 sm:mb-7 lg:mb-8">
                 <li className="flex items-center gap-2 sm:gap-2.5">
                   <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-500 stroke-[2.5] shrink-0" />
-                  <span>Jusqu'à 5 factures gratuites</span>
+                  <span>Jusqu&apos;à 5 factures gratuites / mois</span>
                 </li>
                 <li className="flex items-center gap-2 sm:gap-2.5">
                   <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-500 stroke-[2.5] shrink-0" />

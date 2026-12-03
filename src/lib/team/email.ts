@@ -1,6 +1,7 @@
 import nodemailer from 'nodemailer';
 import { Resend } from 'resend';
 import { TEAM_ROLE_DESCRIPTIONS, TEAM_ROLE_LABELS, InvitableTeamRole } from './types';
+import { escapeHtml } from '@/lib/security/server-security';
 
 interface SendTeamInviteEmailParams {
   toEmail: string;
@@ -14,16 +15,19 @@ export async function sendTeamInvitationEmail(params: SendTeamInviteEmailParams)
   sent: boolean;
   provider?: string;
 }> {
-  const { toEmail, companyName, invitedByName, role, inviteUrl } = params;
-  const roleLabel = TEAM_ROLE_LABELS[role];
-  const roleDescription = TEAM_ROLE_DESCRIPTIONS[role];
+  const { toEmail, role, inviteUrl } = params;
+  const safeCompanyName = escapeHtml(params.companyName);
+  const safeInvitedByName = escapeHtml(params.invitedByName);
+  const safeInviteUrl = escapeHtml(inviteUrl);
+  const roleLabel = escapeHtml(TEAM_ROLE_LABELS[role]);
+  const roleDescription = escapeHtml(TEAM_ROLE_DESCRIPTIONS[role]);
 
   const html = `
 <!DOCTYPE html>
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <title>Invitation à rejoindre ${companyName} sur OMEGA FACTURE</title>
+  <title>Invitation à rejoindre ${safeCompanyName} sur OMEGA FACTURE</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
 </head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; color: #0f172a;">
@@ -37,8 +41,8 @@ export async function sendTeamInvitationEmail(params: SendTeamInviteEmailParams)
     <div style="padding: 32px;">
       <p style="font-size: 16px; font-weight: 700; color: #0f172a; margin: 0 0 14px 0;">Bonjour,</p>
       <p style="font-size: 14px; line-height: 1.6; color: #475569; margin: 0 0 20px 0;">
-        <strong>${invitedByName}</strong> vous invite à rejoindre l'espace de facturation de l'entreprise
-        <strong style="color: #1d4ed8;">${companyName}</strong> sur <strong>OMEGA FACTURE</strong>.
+        <strong>${safeInvitedByName}</strong> vous invite à rejoindre l'espace de facturation de l'entreprise
+        <strong style="color: #1d4ed8;">${safeCompanyName}</strong> sur <strong>OMEGA FACTURE</strong>.
       </p>
 
       <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 14px; padding: 16px 18px; margin: 20px 0;">
@@ -50,24 +54,24 @@ export async function sendTeamInvitationEmail(params: SendTeamInviteEmailParams)
       </div>
 
       <p style="font-size: 13px; line-height: 1.6; color: #475569; margin: 0 0 24px 0;">
-        Vous disposerez de vos propres identifiants personnels pour accéder directement aux factures, clients et opérations de <strong>${companyName}</strong>, sans aucun abonnement supplémentaire à payer.
+        Vous disposerez de vos propres identifiants personnels pour accéder directement aux factures, clients et opérations de <strong>${safeCompanyName}</strong>, sans aucun abonnement supplémentaire à payer.
       </p>
 
       <div style="text-align: center; margin: 28px 0;">
-        <a href="${inviteUrl}" target="_blank" style="display: inline-block; background: linear-gradient(135deg, #2563eb, #1d4ed8); color: #ffffff !important; font-size: 14px; font-weight: 700; padding: 14px 30px; border-radius: 12px; text-decoration: none;">
-          Accepter l'invitation &amp; Rejoindre ${companyName} &rarr;
+        <a href="${safeInviteUrl}" target="_blank" rel="noopener noreferrer" style="display: inline-block; background: linear-gradient(135deg, #2563eb, #1d4ed8); color: #ffffff !important; font-size: 14px; font-weight: 700; padding: 14px 30px; border-radius: 12px; text-decoration: none;">
+          Accepter l'invitation &amp; Rejoindre ${safeCompanyName} &rarr;
         </a>
       </div>
 
       <p style="font-size: 11px; color: #94a3b8; word-break: break-all; margin-top: 24px;">
         Ce lien est valable 7 jours. Si le bouton ne fonctionne pas, copiez-collez ce lien dans votre navigateur :<br>
-        <a href="${inviteUrl}" style="color: #2563eb;">${inviteUrl}</a>
+        <a href="${safeInviteUrl}" style="color: #2563eb;">${safeInviteUrl}</a>
       </p>
     </div>
 
     <div style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 20px 28px; text-align: center; font-size: 11px; color: #94a3b8;">
       <strong>OMEGA FACTURE</strong> • Gestion &amp; Facturation Pro — Afrique &amp; Diaspora<br>
-      © 2026 OMEGA FACTURE. Tous droits réservés.
+      © ${new Date().getFullYear()} OMEGA FACTURE. Tous droits réservés.
     </div>
   </div>
 </body>
@@ -75,8 +79,8 @@ export async function sendTeamInvitationEmail(params: SendTeamInviteEmailParams)
 `;
 
   const cleanStr = (val?: string) => (val || '').trim().replace(/^["']|["']$/g, '');
-  const gmailUser = cleanStr(process.env.GMAIL_USER) || 'omegafacture@gmail.com';
-  const gmailPass = cleanStr(process.env.GMAIL_APP_PASSWORD || 'kwacpwtfqtsvhllu').replace(/\s+/g, '');
+  const gmailUser = cleanStr(process.env.GMAIL_USER);
+  const gmailPass = cleanStr(process.env.GMAIL_APP_PASSWORD).replace(/\s+/g, '');
 
   if (gmailUser && gmailPass) {
     try {
@@ -85,13 +89,13 @@ export async function sendTeamInvitationEmail(params: SendTeamInviteEmailParams)
         port: 465,
         secure: true,
         auth: { user: gmailUser, pass: gmailPass },
-        tls: { rejectUnauthorized: false },
       });
 
+      const plainSubject = `${params.invitedByName.replace(/[\r\n]/g, ' ')} vous invite à rejoindre ${params.companyName.replace(/[\r\n]/g, ' ')} sur OMEGA FACTURE`;
       await transporter.sendMail({
         from: `"OMEGA FACTURE" <${gmailUser}>`,
         to: toEmail,
-        subject: `${invitedByName} vous invite à rejoindre ${companyName} sur OMEGA FACTURE`,
+        subject: plainSubject,
         html,
       });
 
@@ -106,10 +110,11 @@ export async function sendTeamInvitationEmail(params: SendTeamInviteEmailParams)
   if (resendKey) {
     try {
       const resend = new Resend(resendKey);
+      const plainSubject = `${params.invitedByName.replace(/[\r\n]/g, ' ')} vous invite à rejoindre ${params.companyName.replace(/[\r\n]/g, ' ')} sur OMEGA FACTURE`;
       const { error } = await resend.emails.send({
         from: fromAddress,
         to: [toEmail],
-        subject: `${invitedByName} vous invite à rejoindre ${companyName} sur OMEGA FACTURE`,
+        subject: plainSubject,
         html,
       });
       if (!error) return { sent: true, provider: 'resend' };

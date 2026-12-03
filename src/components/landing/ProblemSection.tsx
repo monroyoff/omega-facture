@@ -99,6 +99,8 @@ export const ProblemSection: React.FC = () => {
                 <img
                   src="/images/landing/excel-vs-omegafacture.jpg"
                   alt="Comparatif avant / après : Excel chaotique contre OmegaFacture"
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-auto object-cover transition-transform duration-500 group-hover:scale-[1.02]"
                 />
               </div>

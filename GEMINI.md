@@ -674,3 +674,50 @@ Afin de garantir une image FinTech B2B hautement professionnelle, lisible et ori
 
 
 
+
+---
+
+## 11. RÈGLES D'OR DE SÉCURITÉ, CONFORMITÉ OHADA, BANDE PASSANTE & GOOGLE PLAY STORE
+
+1. **Sécurité Serveur, Zéro Secret en Dur & En-têtes HTTP :**
+   - Next.js doit toujours rester sur une version patchée (≥ `14.2.35`).
+   - Interdiction absolue de commiter des secrets, mots de passe SMTP Gmail, clés FedaPay/PayDunya, secrets webhook, mots de passe de secours ou fichiers `*.keystore` / `*.jks` / `android/keystore.properties` dans Git.
+   - Interdiction de `tls: { rejectUnauthorized: false }` sur tous les transporteurs `nodemailer`.
+   - Échappement HTML systématique (`escapeHtml`) dans tous les templates d'emails (`src/lib/security/server-security.ts`).
+   - En-têtes de sécurité HTTP obligatoires dans `next.config.mjs` (`Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`, `Permissions-Policy`, `poweredByHeader: false`) et redirection canonique permanente `308` (`www.omegafacture.site` → `omegafacture.site`) dans `src/middleware.ts`.
+   - Aucun relais email ouvert : `/api/auth/send-verification` et `/api/subscription/send-alert` exigent une authentification stricte (JWT Supabase ou `CRON_SECRET` serveur) et ne fuient jamais de code OTP ou URL dans la réponse HTTP.
+
+2. **Intégrité Financière FedaPay / PayDunya & Anti-Rejeu Atomique :**
+   - Interdiction stricte de tout mode `Test Live (100 F)` en production et de tout montant libre côté client pour les abonnements : les prix sont calculés exclusivement côté serveur (`calculatePlanPrice`).
+   - Les routes `create-checkout` et `verify` requièrent une session Supabase authentifiée (`GET /verify` désactivé → `405`). Aucun bypass `requestedPlan` ni `test_*`.
+   - Les signatures webhook FedaPay (`x-fedapay-signature` HMAC-SHA256 + fenêtre temporelle ≤ 5 min) et PayDunya (`hash` SHA-512) sont **strictement obligatoires** avec comparaison en temps constant (`crypto.timingSafeEqual`).
+   - Idempotence atomique anti-rejeu via `claimPaymentTransactionOnce` (`src/lib/payments/idempotency.ts`, contrainte unique Supabase Storage `upsert: false`).
+   - Renouvellement anticipé : conserver systématiquement les jours restants (`max(now, currentExpiresAt) + durationDays`).
+   - Les reçus d'abonnement SaaS sont archivés hors de `public.payments` (`billing-receipts/`) pour ne jamais polluer le chiffre d'affaires encaissé du client.
+   - `/payments/callback` n'active jamais un plan en cas d'échec ou d'erreur réseau ; l'abonnement ne peut être modifié que côté serveur via `service_role` (migration trigger `20261203120000_harden_subscription_rls.sql`).
+
+3. **Isolation Multi-Tenant, RBAC & Quota Serveur :**
+   - `/api/company/mutate` vérifie obligatoirement l'appartenance `company_id` de chaque `invoice_id`, `client_id` et `invoice_items` avant toute mutation, rejette toute requête sans UUID/numéro valide, et applique côté serveur le quota **Plan Gratuit = 5 factures par mois civil** (hors devis).
+   - `normalizeTeamRole()` est **fail-closed** (`'viewer'` par défaut, jamais `'owner'`).
+   - `GET /api/team` masque totalement les invitations et tokens aux membres sans `canManageTeam`. Seul `owner` peut modifier/révoquer un `admin`.
+   - `resolveUserCompanyAccess()` lit uniquement `app_metadata.team_company_id` (jamais `user_metadata`), exige `email_confirmed_at` pour le rattachement email, et suspend les accès hors quota si l'abonnement expire.
+
+4. **Authentification Unifiée Supabase & Zéro Mot de Passe en Clair :**
+   - Interdiction absolue de stocker des mots de passe dans `localStorage` (`facturo:v1:users_registry` purgé au démarrage et au logout).
+   - Supabase Auth est la source unique de vérité (`authLoading = true` jusqu'à résolution d'`initAuth`, vérification OTP réelle via `verifyOtp`, réinitialisation mot de passe réelle via `resetPasswordForEmail` + `/reset-password`).
+   - Aucune ré-insertion automatique des factures supprimées ("zombie invoices") ni fallback vers un `DEFAULT_COMPANY_ID`.
+
+5. **Conformité Fiscale OHADA / UE, PDF & Données Réelles :**
+   - La remise globale est déduite du Brut HT avant calcul de la TVA, ventilée au prorata par taux (`Net Commercial HT` → `TVA par taux` → `Total TTC` dans `src/lib/invoice/calc.ts`).
+   - Résolution pays (`findUemoaCountry`) par code ISO exact d'abord (`BE` → Belgique 21% EUR, `NE` → Niger 19% FCFA) ; 2 décimales conservées pour `EUR`/`USD` et 0 pour `FCFA`/`XOF`/`XAF`.
+   - **Inaltérabilité OHADA** : les factures soldées (`paid` ou `amountPaid > 0`) sont verrouillées en édition et suppression côté client ET serveur.
+   - Interdiction absolue des données/tendances fictives (`+24.8%`, `18 jours`, balance âgée 55/32/13%, `100% Encaissé` à 0 F, faux emails/téléphones clients).
+   - Export PDF multi-pages via `import('jspdf')` dynamique ; export CSV neutralisé contre l'injection de formules (`=`, `+`, `-`, `@`, `\t`, `\r`) avec séparateur `;` et BOM UTF-8.
+
+6. **Bande Passante Vercel, Nouvel Appareil, SEO & Mobile Android / Play Store :**
+   - Images `/images/*` compressées (< 800 Ko au total) avec `Cache-Control: public, max-age=31536000, immutable` ; Service Worker `v3` Cache-First sur assets statiques + page `/offline.html` + zéro rechargement automatique dès la 1re visite (`hadController`).
+   - Polling `/api/version` désactivé sur les pages publiques (5 min sur espace connecté avec coupe-circuit anti-boucle).
+   - `AuthGuard` laisse publiquement accessibles `/privacy`, `/politique-de-confidentialite`, `/delete-account`, `/suppression-donnees`, `/support`, `/reset-password` ; identité unifiée `com.omegafacture.billing` / `MONROY Business Solutions` / `https://omegafacture.site`.
+   - Suppression de compte conforme Google Play : bouton fonctionnel in-app (`Paramètres ➔ Zone de danger ➔ Supprimer mon compte`) + formulaire web sur `/suppression-donnees` reliés à `POST /api/account/delete-request` (purge 30 jours, archivage comptable OHADA 10 ans).
+   - **Google Play Payments Policy (Modèle Companion B2B)** : dans l'app native Android (`OmegaFactureAndroid` / `window.OmegaNative`), les boutons d'achat FedaPay sont masqués (et `billingclient` retiré) ; les paiements restent actifs sur Web/PWA.
+   - Pont natif Android `window.OmegaNative` (`MainActivity.java` + `src/lib/native/bridge.ts`) : `saveBase64File(base64, fileName, mimeType)` (`MediaStore` + `FileProvider`), `printCurrentPage(jobName)` (`PrintManager`), bouton Retour (`OnBackPressedCallback`), liens externes WhatsApp/mailto, `SplashScreen` Android 12+, `allowBackup="false"`, `usesCleartextTraffic="false"`, `env(safe-area-inset-*)`.

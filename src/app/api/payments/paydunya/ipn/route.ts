@@ -1,43 +1,40 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { createClient } from '@supabase/supabase-js';
+import { getSupabaseAdmin } from '@/lib/team/store';
+import { timingSafeEqualStr } from '@/lib/security/server-security';
+import {
+  claimPaymentTransactionOnce,
+  computeExtendedExpiry,
+  logSubscriptionBillingReceipt,
+  normalizePaidPlan,
+  resolveVerifiedDurationFromAmount,
+} from '@/lib/payments/idempotency';
 
 export const dynamic = 'force-dynamic';
 
-// Initialisation sécurisée du client Supabase serveur avec la Service Role Key si disponible
-function getSupabaseServerClient() {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://nqazzedahsebuyvxjbvw.supabase.co';
-  const supabaseKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    '';
-  return createClient(supabaseUrl, supabaseKey);
-}
-
 /**
- * Endpoint IPN PayDunya (Instant Payment Notification)
- * URL de production : https://www.omegafacture.site/api/payments/paydunya/ipn
- * URL alternative : https://omegafacture.site/api/payments/paydunya/ipn
- *
- * Reçoit les notifications asynchrones de paiement de PayDunya,
- * vérifie l'intégrité de la transaction et réconcilie automatiquement
- * la facture et les encaissements dans OMEGA FACTURE.
+ * Endpoint IPN PayDunya durci :
+ * - Hash SHA-512 strictement obligatoire (aucun bypass si absent, zéro clé en dur)
+ * - Idempotence anti-rejeu atomique
+ * - Correction colonne `total` (au lieu de `total_amount`) + scoping `company_id`
+ * - Abonnements SaaS archivés hors de `public.payments`
  */
 export async function POST(req: NextRequest) {
   try {
     const contentType = req.headers.get('content-type') || '';
     let payload: any = {};
 
-    // 1. Parsing selon le format envoyé par PayDunya (JSON ou Form URL-Encoded)
     if (contentType.includes('application/json')) {
       payload = await req.json();
-    } else if (contentType.includes('application/x-www-form-urlencoded') || contentType.includes('multipart/form-data')) {
+    } else if (
+      contentType.includes('application/x-www-form-urlencoded') ||
+      contentType.includes('multipart/form-data')
+    ) {
       const formData = await req.formData();
       const entries: Record<string, any> = {};
       formData.forEach((value, key) => {
         entries[key] = value;
       });
-      // PayDunya peut envoyer un champ 'data' contenant un JSON stringifié
       if (entries.data && typeof entries.data === 'string') {
         try {
           payload = { data: JSON.parse(entries.data) };
@@ -57,193 +54,205 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    console.log('[PayDunya IPN] Notification reçue :', JSON.stringify(payload));
-
     const data = payload.data || payload;
     const invoiceData = data.invoice || {};
     const customData = data.custom_data || {};
-    const status = (data.status || '').toLowerCase();
-    const token = invoiceData.token || data.token || '';
-    const receivedHash = data.hash || '';
+    const status = String(data.status || '').toLowerCase();
+    const token = String(invoiceData.token || data.token || '').trim();
+    const receivedHash = String(data.hash || '').trim();
 
-    // 2. Vérification de la signature cryptographique PayDunya (si configurée)
-    const masterKey =
-      process.env.PAYDUNYA_MASTER_KEY ||
-      process.env.PAYDUNYA_PUBLIC_KEY ||
-      'CN2QIqsD-0NnK-Nb1H-gRvY-Qvfpv3uupfir';
-    if (masterKey && receivedHash && token) {
-      const computedHash = crypto
-        .createHash('sha512')
-        .update(masterKey + token)
-        .digest('hex');
-
-      if (computedHash.toLowerCase() !== receivedHash.toLowerCase()) {
-        console.warn('[PayDunya IPN] Signature SHA-512 non valide !');
-        return NextResponse.json(
-          { error: 'Invalid PayDunya Hash Signature' },
-          { status: 401 }
-        );
-      }
+    // 1. Vérification cryptographique SHA-512 STRICTEMENT OBLIGATOIRE (zéro clé en dur, zéro bypass)
+    const masterKey = (process.env.PAYDUNYA_MASTER_KEY || '').trim();
+    if (!masterKey || !receivedHash || !token) {
+      console.warn('[PayDunya IPN] Rejet : masterKey, hash ou token manquant.');
+      return NextResponse.json(
+        { error: 'Missing or unconfigured PayDunya signature' },
+        { status: 401 }
+      );
     }
 
-    // 3. Traitement uniquement des paiements validés avec succès
+    const computedHashMasterOnly = crypto
+      .createHash('sha512')
+      .update(masterKey)
+      .digest('hex');
+    const computedHashWithToken = crypto
+      .createHash('sha512')
+      .update(masterKey + token)
+      .digest('hex');
+
+    const validHash =
+      timingSafeEqualStr(computedHashMasterOnly, receivedHash) ||
+      timingSafeEqualStr(computedHashWithToken, receivedHash);
+
+    if (!validHash) {
+      console.warn('[PayDunya IPN] Signature SHA-512 invalide.');
+      return NextResponse.json(
+        { error: 'Invalid PayDunya Hash Signature' },
+        { status: 401 }
+      );
+    }
+
     if (status === 'completed' || status === 'success') {
       const amountPaid = Math.round(Number(invoiceData.total_amount || data.total_amount || 0));
-      const transactionId =
-        invoiceData.palco_transaction_id ||
-        invoiceData.transaction_id ||
-        token ||
-        `PAYDUNYA-${Date.now()}`;
+      const transactionId = String(
+        invoiceData.palco_transaction_id || invoiceData.transaction_id || token
+      ).trim();
       const customerName = invoiceData.customer?.name || customData.customer_name || 'Client PayDunya';
       const customerPhone = invoiceData.customer?.phone || customData.customer_phone || '';
-      const invoiceId = customData.invoice_id || customData.invoiceId || '';
-      const invoiceNumber = customData.invoice_number || customData.invoiceNumber || '';
-      const companyId = customData.company_id || customData.companyId || 'c0000000-0000-0000-0000-000000000001';
-      const plan = (customData.plan || '').toLowerCase();
-      const userId = customData.user_id || customData.userId || '';
+      const invoiceId = String(customData.invoice_id || customData.invoiceId || '').trim();
+      const invoiceNumber = String(customData.invoice_number || customData.invoiceNumber || '').trim();
+      const companyId = String(customData.company_id || customData.companyId || '').trim();
+      const userId = String(customData.user_id || customData.userId || '').trim();
+      const requestedPlan = normalizePaidPlan(customData.plan);
 
-      console.log(`[PayDunya IPN] Validation du paiement de ${amountPaid} FCFA (Plan: ${plan || 'N/A'}, Facture: ${invoiceNumber || invoiceId || 'N/A'})`);
+      const supabase = getSupabaseAdmin();
 
-      const supabase = getSupabaseServerClient();
-
-      // Cas 1 : Paiement d'un abonnement SaaS (Plan Pro ou Plan Business)
-      if (plan && (plan === 'pro' || plan === 'business' || plan === 'enterprise')) {
-        console.log(`[PayDunya IPN] Activation immédiate de l'abonnement ${plan.toUpperCase()} pour la société ${companyId}`);
-        if (companyId && companyId.length === 36) {
-          await supabase
-            .from('companies')
-            .update({
-              subscription_plan: plan,
-              subscription_status: 'active',
-              subscription_updated_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-            } as any)
-            .eq('id', companyId);
-        } else if (userId && userId.length === 36) {
-          await supabase
-            .from('companies')
-            .update({
-              subscription_plan: plan,
-              subscription_status: 'active',
-              subscription_updated_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-            } as any)
-            .eq('user_id', userId);
-        } else {
-          await supabase
-            .from('companies')
-            .update({
-              subscription_plan: plan,
-              subscription_status: 'active',
-              subscription_updated_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-            } as any)
-            .eq('id', 'c0000000-0000-0000-0000-000000000001');
+      // Cas 1 : Abonnement SaaS
+      if (requestedPlan) {
+        const verifiedTier = resolveVerifiedDurationFromAmount(
+          requestedPlan,
+          amountPaid,
+          customData.duration
+        );
+        if (!verifiedTier) {
+          return NextResponse.json({ error: 'Insufficient amount for plan' }, { status: 400 });
         }
 
-        // Journalisation dans payments
-        await supabase.from('payments').insert({
-          company_id: companyId || 'c0000000-0000-0000-0000-000000000001',
+        let targetCompany: any = null;
+        if (companyId.length === 36) {
+          const { data: comp } = await supabase
+            .from('companies')
+            .select('id, subscription_plan, subscription_status')
+            .eq('id', companyId)
+            .maybeSingle();
+          targetCompany = comp;
+        } else if (userId.length === 36) {
+          const { data: comp } = await supabase
+            .from('companies')
+            .select('id, subscription_plan, subscription_status')
+            .eq('user_id', userId)
+            .maybeSingle();
+          targetCompany = comp;
+        }
+
+        if (!targetCompany?.id) {
+          return NextResponse.json({ error: 'Company not found' }, { status: 404 });
+        }
+
+        const claimed = await claimPaymentTransactionOnce('paydunya', transactionId, {
+          companyId: targetCompany.id,
+          plan: requestedPlan,
           amount: amountPaid,
-          method: 'mobile_money',
-          reference: `PayDunya: ${transactionId} (Abonnement ${plan.toUpperCase()})`,
-          payment_date: new Date().toISOString().split('T')[0],
-          notes: `Abonnement ${plan.toUpperCase()} validé par IPN • Client: ${customerName} • Tél: ${customerPhone}`,
-        } as any);
+          source: 'ipn',
+        });
+
+        if (!claimed) {
+          return new NextResponse('OK', { status: 200, headers: { 'Content-Type': 'text/plain' } });
+        }
+
+        const now = new Date();
+        const expiresAt = computeExtendedExpiry(
+          targetCompany.subscription_status,
+          targetCompany.subscription_plan,
+          requestedPlan,
+          verifiedTier.durationDays
+        );
+
+        await supabase
+          .from('companies')
+          .update({
+            subscription_plan: requestedPlan,
+            subscription_status: `active|expires:${expiresAt}`,
+            subscription_updated_at: now.toISOString(),
+            updated_at: now.toISOString(),
+          } as any)
+          .eq('id', targetCompany.id);
+
+        await logSubscriptionBillingReceipt(targetCompany.id, 'paydunya', transactionId, {
+          plan: requestedPlan,
+          duration: verifiedTier.duration,
+          durationDays: verifiedTier.durationDays,
+          amount: amountPaid,
+          expiresAt,
+          customerName,
+          customerPhone,
+          source: 'ipn',
+        });
 
         return new NextResponse('OK', { status: 200, headers: { 'Content-Type': 'text/plain' } });
       }
 
-      // Cas 2 : Règlement d'une facture client
-      // A. Recherche de la facture correspondante dans Supabase
+      // Cas 2 : Règlement d'une facture client (strictement scopé par company_id + colonne `total`)
       let targetInvoice: any = null;
-      if (invoiceId && invoiceId.length === 36) {
-        const { data: inv } = await supabase
-          .from('invoices')
-          .select('*')
-          .eq('id', invoiceId)
-          .maybeSingle();
+      if (invoiceId.length === 36) {
+        let q = supabase.from('invoices').select('*').eq('id', invoiceId);
+        if (companyId.length === 36) q = q.eq('company_id', companyId);
+        const { data: inv } = await q.maybeSingle();
         targetInvoice = inv;
-      }
-
-      if (!targetInvoice && invoiceNumber) {
+      } else if (invoiceNumber && companyId.length === 36) {
         const { data: inv } = await supabase
           .from('invoices')
           .select('*')
           .eq('invoice_number', invoiceNumber)
+          .eq('company_id', companyId)
           .maybeSingle();
         targetInvoice = inv;
       }
 
-      // B. Si la facture existe, enregistrer le règlement et mettre à jour le solde
       if (targetInvoice) {
+        const claimed = await claimPaymentTransactionOnce('paydunya', transactionId, {
+          companyId: targetInvoice.company_id,
+          invoiceId: targetInvoice.id,
+          amount: amountPaid,
+          source: 'ipn-invoice',
+        });
+
+        if (!claimed) {
+          return new NextResponse('OK', { status: 200, headers: { 'Content-Type': 'text/plain' } });
+        }
+
         const previousPaid = Number(targetInvoice.amount_paid || 0);
         const newTotalPaid = previousPaid + amountPaid;
-        const invoiceTotal = Number(targetInvoice.total_amount || 0);
-        const isFullyPaid = newTotalPaid >= invoiceTotal;
+        const invoiceTotal = Number(targetInvoice.total || 0);
+        const isFullyPaid = invoiceTotal > 0 && newTotalPaid >= invoiceTotal;
 
-        // Mise à jour de la facture
         await supabase
           .from('invoices')
           .update({
             amount_paid: newTotalPaid,
-            status: isFullyPaid ? 'paid' : 'sent',
+            status: isFullyPaid ? 'paid' : targetInvoice.status === 'draft' ? 'sent' : targetInvoice.status,
             updated_at: new Date().toISOString(),
           } as any)
-          .eq('id', targetInvoice.id);
+          .eq('id', targetInvoice.id)
+          .eq('company_id', targetInvoice.company_id);
 
-        // Enregistrement de la transaction dans la table payments
         await supabase.from('payments').insert({
-          company_id: targetInvoice.company_id || companyId,
+          company_id: targetInvoice.company_id,
           invoice_id: targetInvoice.id,
-          amount: amountPaid,
-          method: 'mobile_money', // Mobile Money / PayDunya
-          reference: `PayDunya: ${transactionId}`,
-          payment_date: new Date().toISOString().split('T')[0],
-          notes: `Règlement automatique par PayDunya IPN • Tél: ${customerPhone} • Client: ${customerName}`,
-        } as any);
-
-        console.log(`[PayDunya IPN] Facture ${targetInvoice.invoice_number} mise à jour (Nouveau statut: ${isFullyPaid ? 'Soldée' : 'Partiellement réglée'})`);
-      } else {
-        // Enregistrement du flux même si la facture n'est pas trouvée (ex: paiement libre ou acompte)
-        await supabase.from('payments').insert({
-          company_id: companyId,
           amount: amountPaid,
           method: 'mobile_money',
           reference: `PayDunya: ${transactionId}`,
           payment_date: new Date().toISOString().split('T')[0],
-          notes: `Encaissement PayDunya non rapproché • Réf: ${invoiceNumber || token} • Client: ${customerName}`,
+          notes: `Règlement automatique PayDunya IPN • Tél: ${customerPhone} • Client: ${customerName}`,
         } as any);
       }
     }
 
-    // 4. Réponse 200 OK requise par PayDunya pour valider la notification
     return new NextResponse('OK', {
       status: 200,
-      headers: {
-        'Content-Type': 'text/plain',
-      },
+      headers: { 'Content-Type': 'text/plain' },
     });
   } catch (error: any) {
-    console.error('[PayDunya IPN] Erreur interne :', error);
-    // On renvoie quand même 200 avec message d'erreur pour éviter que PayDunya ne boucle si le payload était invalide
-    return NextResponse.json(
-      { success: false, error: error.message || 'Internal IPN Error' },
-      { status: 200 }
-    );
+    console.error('[PayDunya IPN] Erreur interne :', error?.message || error);
+    return NextResponse.json({ success: false, error: 'Internal IPN Error' }, { status: 500 });
   }
 }
 
-/**
- * Méthode GET pour vérification de santé (Ping / Healthcheck)
- */
 export async function GET() {
   return NextResponse.json({
     status: 'active',
     endpoint: '/api/payments/paydunya/ipn',
-    service: 'OMEGA FACTURE — PayDunya IPN Webhook',
-    zone: 'UEMOA (FCFA)',
+    service: 'OMEGA FACTURE — PayDunya IPN Webhook (Signed)',
     ready: true,
-    timestamp: new Date().toISOString(),
   });
 }

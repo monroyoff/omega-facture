@@ -15,6 +15,8 @@ export const LandingFooter: React.FC = () => {
               <img
                 src="/icons/logo-shield.png"
                 alt="OMEGA FACTURE"
+                loading="lazy"
+                decoding="async"
                 className="w-9 h-9 rounded-xl object-cover shadow-lg shadow-brand-600/30 transition-transform group-hover:scale-105 ring-1 ring-white/20"
               />
               <span className="text-xl font-black text-brand-400">
@@ -101,6 +103,11 @@ export const LandingFooter: React.FC = () => {
                 </Link>
               </li>
               <li>
+                <Link className="hover:text-white transition-colors" href="/support">
+                  Aide &amp; Support
+                </Link>
+              </li>
+              <li>
                 <Link className="hover:text-white transition-colors" href="/politique-de-confidentialite">
                   Politique de confidentialité
                 </Link>
@@ -127,7 +134,7 @@ export const LandingFooter: React.FC = () => {
 
         {/* Copyright & Bottom Links */}
         <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-gray-400">
-          <p>© 2026 OmegaFacture Technologies. Tous droits réservés.</p>
+          <p>© {new Date().getFullYear()} OmegaFacture Technologies. Tous droits réservés.</p>
           <div className="flex items-center gap-6">
             <span className="hover:text-gray-300 transition-colors">Abidjan • Cotonou • Dakar • Douala</span>
           </div>

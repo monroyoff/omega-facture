@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer';
 import { Resend } from 'resend';
+import { escapeHtml, getCanonicalAppUrl } from '@/lib/security/server-security';
 
 export interface SubscriptionAlertEmailParams {
   to: string;
@@ -18,12 +19,14 @@ export async function sendSubscriptionAlertEmail(params: SubscriptionAlertEmailP
 }> {
   const {
     to,
-    recipientName,
-    planName,
     daysRemaining,
-    expiresAtFormatted,
-    renewalUrl = 'https://www.omegafacture.site/dashboard?upgrade=true',
+    renewalUrl = `${getCanonicalAppUrl()}/dashboard?upgrade=true`,
   } = params;
+  const safeRecipientName = escapeHtml(params.recipientName || 'Cher Client');
+  const safePlanName = escapeHtml(params.planName || 'Plan Business');
+  const safeExpiresAt = escapeHtml(params.expiresAtFormatted || 'prochainement');
+  const safeRenewalUrl = escapeHtml(renewalUrl);
+  const plainPlanName = String(params.planName || 'Plan Business').replace(/[\r\n]/g, ' ');
 
   if (!to || !to.includes('@')) {
     return { success: false, error: 'Email invalide' };
@@ -38,26 +41,26 @@ export async function sendSubscriptionAlertEmail(params: SubscriptionAlertEmailP
   let urgencyText = '';
 
   if (daysRemaining === 2) {
-    subject = `⏰ Rappel : Votre ${planName} OMEGA FACTURE expire dans 2 jours`;
+    subject = `⏰ Rappel : Votre ${plainPlanName} OMEGA FACTURE expire dans 2 jours`;
     badgeText = 'Rappel Échéance • J-2';
     badgeBg = '#fef3c7';
     badgeColor = '#b45309';
-    headerTitle = `Votre ${planName} arrive à échéance dans 2 jours`;
-    urgencyText = `Votre abonnement sera valide jusqu'au <strong>${expiresAtFormatted}</strong>. Pour éviter toute rupture de service dans l'émission de vos factures et vos relances WhatsApp, nous vous invitons à prolonger votre formule dès maintenant.`;
+    headerTitle = `Votre ${safePlanName} arrive à échéance dans 2 jours`;
+    urgencyText = `Votre abonnement sera valide jusqu'au <strong>${safeExpiresAt}</strong>. Pour éviter toute rupture de service dans l'émission de vos factures et vos relances WhatsApp, nous vous invitons à prolonger votre formule dès maintenant.`;
   } else if (daysRemaining === 1) {
-    subject = `⚠️ Vigilance : Votre ${planName} OMEGA FACTURE expire demain`;
+    subject = `⚠️ Vigilance : Votre ${plainPlanName} OMEGA FACTURE expire demain`;
     badgeText = 'Vigilance Échéance • J-1 (Demain)';
     badgeBg = '#ffedd5';
     badgeColor = '#c2410c';
-    headerTitle = `Votre ${planName} expire demain`;
-    urgencyText = `Votre abonnement arrive à son terme demain, le <strong>${expiresAtFormatted}</strong>. Sans réabonnement, vos fonctionnalités illimitées (facturation illimitée, multi-utilisateurs, relances automatiques) seront suspendues.`;
+    headerTitle = `Votre ${safePlanName} expire demain`;
+    urgencyText = `Votre abonnement arrive à son terme demain, le <strong>${safeExpiresAt}</strong>. Sans réabonnement, vos fonctionnalités illimitées (facturation illimitée, multi-utilisateurs, relances automatiques) seront suspendues.`;
   } else {
-    subject = `🔴 Dernier jour : Votre ${planName} OMEGA FACTURE expire aujourd'hui !`;
+    subject = `🔴 Dernier jour : Votre ${plainPlanName} OMEGA FACTURE expire aujourd'hui !`;
     badgeText = 'Urgence Expiration • Jour J';
     badgeBg = '#ffe4e6';
     badgeColor = '#e11d48';
-    headerTitle = `Dernière chance : Votre ${planName} expire aujourd'hui`;
-    urgencyText = `Votre abonnement prend fin aujourd'hui <strong>${expiresAtFormatted}</strong>. Sans renouvellement avant la fin de journée, votre compte basculera automatiquement sur le <strong>Plan Gratuit</strong> (limité à 5 factures par mois).`;
+    headerTitle = `Dernière chance : Votre ${safePlanName} expire aujourd'hui`;
+    urgencyText = `Votre abonnement prend fin aujourd'hui <strong>${safeExpiresAt}</strong>. Sans renouvellement avant la fin de journée, votre compte basculera automatiquement sur le <strong>Plan Gratuit</strong> (limité à 5 factures par mois).`;
   }
 
   const emailHtml = `
@@ -103,7 +106,7 @@ export async function sendSubscriptionAlertEmail(params: SubscriptionAlertEmailP
               </h2>
 
               <p style="margin: 0 0 18px; font-size: 14px; line-height: 1.6; color: #cbd5e1;">
-                Bonjour <strong>${recipientName || 'Cher Client'}</strong>,
+                Bonjour <strong>${safeRecipientName}</strong>,
               </p>
 
               <p style="margin: 0 0 24px; font-size: 14px; line-height: 1.6; color: #94a3b8;">
@@ -118,10 +121,10 @@ export async function sendSubscriptionAlertEmail(params: SubscriptionAlertEmailP
                       Formule Actuelle
                     </div>
                     <div style="font-size: 18px; font-weight: 900; color: #38bdf8;">
-                      ${planName}
+                      ${safePlanName}
                     </div>
                     <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">
-                      Date d'échéance : <strong>${expiresAtFormatted}</strong>
+                      Date d'échéance : <strong>${safeExpiresAt}</strong>
                     </div>
                     <div style="margin-top: 12px; padding-top: 10px; border-top: 1px solid #334155; font-size: 11px; color: #10b981; font-weight: 700;">
                       💡 Profitez de 10% de remise immédiate pour tout réabonnement de 3 mois, 6 mois ou 1 an !
@@ -134,7 +137,7 @@ export async function sendSubscriptionAlertEmail(params: SubscriptionAlertEmailP
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom: 24px;">
                 <tr>
                   <td align="center">
-                    <a href="${renewalUrl}" style="display: inline-block; background-color: #0284c7; color: #ffffff; font-size: 14px; font-weight: 800; text-decoration: none; padding: 14px 32px; border-radius: 14px; box-shadow: 0 10px 25px -5px rgba(2, 132, 199, 0.4);">
+                    <a href="${safeRenewalUrl}" style="display: inline-block; background-color: #0284c7; color: #ffffff; font-size: 14px; font-weight: 800; text-decoration: none; padding: 14px 32px; border-radius: 14px; box-shadow: 0 10px 25px -5px rgba(2, 132, 199, 0.4);">
                       Renouveler mon abonnement en 1 clic →
                     </a>
                   </td>
@@ -166,10 +169,10 @@ export async function sendSubscriptionAlertEmail(params: SubscriptionAlertEmailP
 </html>
 `;
 
-  // 1. Envoi Prioritaire : Gmail SMTP
+  // 1. Envoi Prioritaire : Gmail SMTP (strictement via variables d'environnement, TLS vérifié)
   const cleanStr = (val?: string) => (val || '').trim().replace(/^["']|["']$/g, '');
-  const gmailUser = cleanStr(process.env.GMAIL_USER) || 'omegafacture@gmail.com';
-  const gmailPass = cleanStr(process.env.GMAIL_APP_PASSWORD || 'kwacpwtfqtsvhllu').replace(/\s+/g, '');
+  const gmailUser = cleanStr(process.env.GMAIL_USER);
+  const gmailPass = cleanStr(process.env.GMAIL_APP_PASSWORD).replace(/\s+/g, '');
 
   if (gmailUser && gmailPass) {
     try {
@@ -180,9 +183,6 @@ export async function sendSubscriptionAlertEmail(params: SubscriptionAlertEmailP
         auth: {
           user: gmailUser,
           pass: gmailPass,
-        },
-        tls: {
-          rejectUnauthorized: false,
         },
       });
 

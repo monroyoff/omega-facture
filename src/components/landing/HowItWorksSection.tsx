@@ -7,7 +7,7 @@ export const HowItWorksSection: React.FC = () => {
   const steps = [
     {
       num: '01',
-      title: 'Inscris-toi gratuitement',
+      title: 'Inscrivez-vous gratuitement',
       description:
         'Créez votre compte en 30 secondes avec votre numéro de téléphone ou votre adresse email. Aucune carte bancaire requise.',
       badge: 'Prêt en 30 secondes',
@@ -15,7 +15,7 @@ export const HowItWorksSection: React.FC = () => {
     },
     {
       num: '02',
-      title: 'Crée ta première facture',
+      title: 'Créez votre première facture',
       description:
         'Sélectionnez votre client, ajoutez vos prestations en FCFA, la TVA en fonction de votre pays et les totaux s’appliquent automatiquement sans formule.',
       badge: 'Automatisation 100%',
@@ -23,7 +23,7 @@ export const HowItWorksSection: React.FC = () => {
     },
     {
       num: '03',
-      title: 'Envoie et suis les paiements',
+      title: 'Envoyez et suivez vos paiements',
       description:
         'Partagez le lien direct ou le PDF par WhatsApp/Email et encaissez plus rapidement grâce au suivi de réception en temps réel.',
       badge: 'Encaissement serein',

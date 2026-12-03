@@ -6,7 +6,7 @@ import { Header } from '@/components/layout/Header';
 import { useInvoices } from '@/lib/store/invoice-context';
 import { formatFCFA, formatDateFR } from '@/lib/money/format';
 import { NewPaymentModal } from '@/components/payments/NewPaymentModal';
-import { ExportPaymentsModal } from '@/components/payments/ExportPaymentsModal';
+import { ExportPaymentsModal, PaymentExportFormat } from '@/components/payments/ExportPaymentsModal';
 import { PeriodPickerDropdown } from '@/components/common/PeriodPickerDropdown';
 import {
   CreditCard,
@@ -39,8 +39,15 @@ export default function PaymentsPage() {
   const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc'>('date_desc');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [exportInitialFormat, setExportInitialFormat] = useState<PaymentExportFormat>('preview');
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const exportMenuRef = React.useRef<HTMLDivElement>(null);
+
+  const openExportWithFormat = (format: PaymentExportFormat) => {
+    setExportMenuOpen(false);
+    setExportInitialFormat(format);
+    setIsExportModalOpen(true);
+  };
 
   // Operations modal & invoice preview state
   const [operationsModalOpen, setOperationsModalOpen] = useState(false);
@@ -48,7 +55,7 @@ export default function PaymentsPage() {
   const [operationsCategoryTitle, setOperationsCategoryTitle] = useState('Total Encaissé');
   const [previewInvoice, setPreviewInvoice] = useState<Invoice | null>(null);
 
-  const handleCardClick = (method: 'all' | 'mobile_money' | 'bank_transfer' | 'cash', title: string) => {
+  const handleCardClick = (method: 'all' | 'mobile_money' | 'bank_transfer' | 'cash' | 'check', title: string) => {
     setOperationsModalMethod(method);
     setOperationsCategoryTitle(title);
     setOperationsModalOpen(true);
@@ -92,10 +99,18 @@ export default function PaymentsPage() {
   // Active payments filtered by the period selected in calendar
   const activePayments = periodPayments;
 
+  const currentYear = new Date().getFullYear();
   const totalCollected = activePayments.reduce((acc, p) => acc + p.amount, 0);
   const totalMobileMoney = activePayments.filter((p) => p.method === 'mobile_money').reduce((acc, p) => acc + p.amount, 0);
   const totalBank = activePayments.filter((p) => p.method === 'bank_transfer').reduce((acc, p) => acc + p.amount, 0);
   const totalCash = activePayments.filter((p) => p.method === 'cash').reduce((acc, p) => acc + p.amount, 0);
+  const totalCheckAndOther = activePayments
+    .filter(
+      (p) =>
+        p.method === 'check' ||
+        (p.method !== 'mobile_money' && p.method !== 'bank_transfer' && p.method !== 'cash')
+    )
+    .reduce((acc, p) => acc + p.amount, 0);
 
   const methodCounts = {
     all: activePayments.length,
@@ -162,7 +177,7 @@ export default function PaymentsPage() {
   return (
     <div className="min-h-screen bg-[#F8F9FA] dark:bg-[#070a0f] flex flex-col">
       <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} activePath="/payments" />
-      <div className="lg:pl-72 flex flex-col flex-1">
+      <div className="lg:pl-72 flex flex-col flex-1 min-w-0 w-full overflow-x-hidden">
         <Header onOpenSidebar={() => setSidebarOpen(true)} hidePeriodPicker={true} />
 
         <main className="flex-1 p-3.5 sm:p-6 lg:p-8 space-y-5 sm:space-y-6 max-w-7xl w-full mx-auto min-w-0">
@@ -219,10 +234,7 @@ export default function PaymentsPage() {
 
                     <button
                       type="button"
-                      onClick={() => {
-                        setExportMenuOpen(false);
-                        setIsExportModalOpen(true);
-                      }}
+                      onClick={() => openExportWithFormat('pdf')}
                       className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-600 transition-colors text-left cursor-pointer"
                     >
                       <div className="flex items-center gap-2.5">
@@ -236,10 +248,7 @@ export default function PaymentsPage() {
 
                     <button
                       type="button"
-                      onClick={() => {
-                        setExportMenuOpen(false);
-                        setIsExportModalOpen(true);
-                      }}
+                      onClick={() => openExportWithFormat('csv')}
                       className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-600 transition-colors text-left cursor-pointer"
                     >
                       <div className="flex items-center gap-2.5">
@@ -253,10 +262,7 @@ export default function PaymentsPage() {
 
                     <button
                       type="button"
-                      onClick={() => {
-                        setExportMenuOpen(false);
-                        setIsExportModalOpen(true);
-                      }}
+                      onClick={() => openExportWithFormat('png')}
                       className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-600 transition-colors text-left cursor-pointer"
                     >
                       <div className="flex items-center gap-2.5">
@@ -270,17 +276,14 @@ export default function PaymentsPage() {
 
                     <button
                       type="button"
-                      onClick={() => {
-                        setExportMenuOpen(false);
-                        setIsExportModalOpen(true);
-                      }}
+                      onClick={() => openExportWithFormat('print')}
                       className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-600 transition-colors text-left cursor-pointer"
                     >
                       <div className="flex items-center gap-2.5">
                         <Printer className="w-4 h-4 text-slate-500 shrink-0" />
                         <div>
                           <div className="font-bold">Imprimer le registre</div>
-                          <div className="text-[10px] text-slate-400">Format d'impression direct</div>
+                          <div className="text-[10px] text-slate-400">Format d&apos;impression direct</div>
                         </div>
                       </div>
                     </button>
@@ -288,10 +291,7 @@ export default function PaymentsPage() {
                     <div className="pt-1 mt-1 border-t border-slate-100 dark:border-slate-800">
                       <button
                         type="button"
-                        onClick={() => {
-                          setExportMenuOpen(false);
-                          setIsExportModalOpen(true);
-                        }}
+                        onClick={() => openExportWithFormat('preview')}
                         className="w-full py-1.5 px-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors text-center cursor-pointer"
                       >
                         Aperçu avant export...
@@ -316,7 +316,7 @@ export default function PaymentsPage() {
           {isDataLoading ? (
             <KPICardsSkeleton />
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 sm:gap-4">
               {/* Total Encaissé */}
               <div
                 role="button"
@@ -431,6 +431,37 @@ export default function PaymentsPage() {
                 </div>
 
                 <div className="pt-2.5 mt-3 border-t border-slate-100 dark:border-slate-800/60 flex items-center justify-between text-[11px] font-medium text-emerald-600 dark:text-emerald-400 group-hover:text-emerald-700 dark:group-hover:text-emerald-300 transition-colors">
+                  <span>voir les opérations concernées</span>
+                  <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
+                </div>
+              </div>
+
+              {/* Chèques & Autres (garantit que la somme des cartes = Total Encaissé) */}
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => handleCardClick('check', 'Chèques & Autres règlements')}
+                onKeyDown={(e) => e.key === 'Enter' && handleCardClick('check', 'Chèques & Autres règlements')}
+                className="group bg-white dark:bg-[#111622] rounded-3xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 shadow-card hover:shadow-dropdown hover:border-purple-500/70 transition-all duration-200 cursor-pointer active:scale-[0.98] flex flex-col justify-between"
+              >
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
+                      Chèques &amp; Autres
+                    </span>
+                    <div className="w-8 h-8 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-purple-600 flex items-center justify-center group-hover:scale-110 transition-transform shadow-2xs">
+                      <CreditCard className="w-4 h-4" />
+                    </div>
+                  </div>
+                  <div className="text-2xl sm:text-[26px] font-bold text-purple-600 dark:text-purple-400 transition-colors">
+                    {formatFCFA(totalCheckAndOther)}
+                  </div>
+                  <span className="text-xs text-slate-400 mt-1 block">
+                    {methodCounts.check} chèque{methodCounts.check > 1 ? 's' : ''} &amp; divers
+                  </span>
+                </div>
+
+                <div className="pt-2.5 mt-3 border-t border-slate-100 dark:border-slate-800/60 flex items-center justify-between text-[11px] font-medium text-purple-600 dark:text-purple-400 group-hover:text-purple-700 dark:group-hover:text-purple-300 transition-colors">
                   <span>voir les opérations concernées</span>
                   <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
                 </div>
@@ -554,7 +585,7 @@ export default function PaymentsPage() {
                         onClick={() => setSelectedPeriod('ALL')}
                         className="w-full py-2 rounded-xl bg-brand-600 text-white text-xs font-bold shadow-sm"
                       >
-                        Afficher toute l'année 2026
+                        Afficher toute l&apos;année {currentYear}
                       </button>
                       <button
                         type="button"
@@ -622,7 +653,7 @@ export default function PaymentsPage() {
                                 onClick={() => setSelectedPeriod('ALL')}
                                 className="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-sm transition-all cursor-pointer"
                               >
-                                Afficher toute l'année 2026
+                                Afficher toute l&apos;année {currentYear}
                               </button>
                               <button
                                 type="button"
@@ -645,7 +676,11 @@ export default function PaymentsPage() {
       </div>
 
       <NewPaymentModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} />
-      <ExportPaymentsModal isOpen={isExportModalOpen} onClose={() => setIsExportModalOpen(false)} />
+      <ExportPaymentsModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        initialFormat={exportInitialFormat}
+      />
 
       {/* Payment Operations & Invoices Details Modal */}
       <PaymentOperationsModal

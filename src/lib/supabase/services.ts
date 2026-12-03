@@ -3,7 +3,9 @@ import { Client, Invoice, InvoiceItem, InvoiceBillingType, SubscriptionPlan } fr
 import { Product, PaymentRecord } from '@/lib/store/invoice-context';
 import type { TeamRole } from '@/lib/team/types';
 
-export const DEFAULT_COMPANY_ID = 'c0000000-0000-0000-0000-000000000001';
+function isValidUuid(value?: string | null): value is string {
+  return Boolean(value && value.length === 36 && value.includes('-'));
+}
 
 export interface MyCompanyAccessInfo {
   found: boolean;
@@ -181,17 +183,16 @@ export async function getOrCreateUserCompany(
     console.warn('[getOrCreateUserCompany] insert company error:', e);
   }
 
-  return DEFAULT_COMPANY_ID;
+  return '';
 }
 
 /**
  * Invalide l'ETag de synchronisation local d'une société après une écriture
  */
 export function invalidateSyncEtag(companyId?: string) {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !isValidUuid(companyId)) return;
   try {
-    const targetCompanyId = companyId || DEFAULT_COMPANY_ID;
-    localStorage.removeItem(`facturo:v1:${targetCompanyId}:sync_etag`);
+    localStorage.removeItem(`facturo:v1:${companyId}:sync_etag`);
   } catch {}
 }
 
@@ -217,7 +218,10 @@ export async function fetchSupabaseData(
   subscriptionStatus?: string;
   subscriptionUpdatedAt?: string;
 } | null> {
-  const targetCompanyId = companyId || DEFAULT_COMPANY_ID;
+  if (!isValidUuid(companyId)) {
+    return null;
+  }
+  const targetCompanyId = companyId;
 
   // 1. Voie prioritaire Anti-Fuite : GET /api/sync avec If-None-Match + Bearer JWT -> HTTP 304 Not Modified (0 octet)
   if (typeof window !== 'undefined') {
@@ -456,7 +460,8 @@ export async function supabaseAddClient(
   client: Omit<Client, 'id'> & { id?: string },
   companyId?: string
 ): Promise<Client | null> {
-  const effectiveCompanyId = companyId || DEFAULT_COMPANY_ID;
+  if (!isValidUuid(companyId)) return null;
+  const effectiveCompanyId = companyId;
   const proxied = await callCompanyMutate(effectiveCompanyId, 'add_client', client as any);
   if (proxied.handled) return proxied.ok ? (proxied.data as Client) : null;
 
@@ -509,7 +514,8 @@ export async function supabaseAddProduct(
   product: Omit<Product, 'id'> & { id?: string },
   companyId?: string
 ): Promise<Product | null> {
-  const effectiveCompanyId = companyId || DEFAULT_COMPANY_ID;
+  if (!isValidUuid(companyId)) return null;
+  const effectiveCompanyId = companyId;
   const proxied = await callCompanyMutate(effectiveCompanyId, 'add_product', product as any);
   if (proxied.handled) return proxied.ok ? (proxied.data as Product) : null;
 
@@ -558,7 +564,8 @@ export async function supabaseAddInvoice(
   invoice: Invoice,
   companyId?: string
 ): Promise<boolean> {
-  const effectiveCompanyId = companyId || DEFAULT_COMPANY_ID;
+  if (!isValidUuid(companyId)) return false;
+  const effectiveCompanyId = companyId;
   const proxied = await callCompanyMutate(effectiveCompanyId, 'add_invoice', { invoice });
   if (proxied.handled) return proxied.ok;
 
@@ -601,7 +608,7 @@ export async function supabaseAddInvoice(
         quantity: item.quantity,
         unit_price: Math.round(item.unitPrice),
         discount_pct: item.discountPct || 0,
-        vat_rate: item.vatRate || 18,
+        vat_rate: item.vatRate ?? 18,
         total: Math.round(item.total),
         sort_order: idx + 1,
       }));
@@ -639,7 +646,8 @@ export async function supabaseAddPayment(
   payment: Omit<PaymentRecord, 'id'>,
   companyId?: string
 ): Promise<boolean> {
-  const effectiveCompanyId = companyId || DEFAULT_COMPANY_ID;
+  if (!isValidUuid(companyId)) return false;
+  const effectiveCompanyId = companyId;
   const proxied = await callCompanyMutate(effectiveCompanyId, 'add_payment', { payment });
   if (proxied.handled) return proxied.ok;
 
@@ -689,25 +697,34 @@ export async function supabaseUpdateInvoice(
     if (updates.issueDate !== undefined) updatePayload.issue_date = updates.issueDate;
     if (updates.notes !== undefined) updatePayload.notes = updates.notes;
     if (updates.number !== undefined) updatePayload.invoice_number = updates.number;
+    if (updates.clientId !== undefined) {
+      updatePayload.client_id = isValidUuid(updates.clientId) ? updates.clientId : null;
+    }
+    if (updates.currency !== undefined) updatePayload.currency = updates.currency;
     if (updates.documentKind !== undefined) {
       updatePayload.type = updates.type || (updates.documentKind === 'quote' ? 'quote' : 'standard');
     }
 
-    if (Object.keys(updatePayload).length === 0) return true;
+    if (Object.keys(updatePayload).length === 0 && (!updates.items || updates.items.length === 0)) return true;
 
-    let query = supabase.from('invoices').update(updatePayload as any);
-    if (id.includes('-') && id.length === 36) {
-      query = query.eq('id', id);
-    } else if (previousInvoiceNumber) {
-      query = query.eq('invoice_number', previousInvoiceNumber);
-    } else if (updates.number) {
-      query = query.eq('invoice_number', updates.number);
-    } else {
-      return false;
+    if (Object.keys(updatePayload).length > 0) {
+      let query = supabase.from('invoices').update(updatePayload as any);
+      if (isValidUuid(companyId)) {
+        query = query.eq('company_id', companyId);
+      }
+      if (id.includes('-') && id.length === 36) {
+        query = query.eq('id', id);
+      } else if (previousInvoiceNumber) {
+        query = query.eq('invoice_number', previousInvoiceNumber);
+      } else if (updates.number) {
+        query = query.eq('invoice_number', updates.number);
+      } else {
+        return false;
+      }
+
+      const { error } = await query;
+      if (error) throw error;
     }
-
-    const { error } = await query;
-    if (error) throw error;
 
     // Mise à jour des articles si fournis
     if (updates.items && updates.items.length > 0 && id.includes('-') && id.length === 36) {
@@ -719,7 +736,7 @@ export async function supabaseUpdateInvoice(
           quantity: item.quantity,
           unit_price: Math.round(item.unitPrice),
           discount_pct: item.discountPct || 0,
-          vat_rate: item.vatRate || 18,
+          vat_rate: item.vatRate ?? 18,
           total: Math.round(item.total),
           sort_order: idx + 1,
         }));
@@ -824,8 +841,13 @@ export async function supabaseDeleteClient(id: string, companyId?: string): Prom
  */
 export async function supabaseUpdateProduct(
   id: string,
-  updates: Partial<Product>
+  updates: Partial<Product>,
+  companyId?: string
 ): Promise<boolean> {
+  if (isValidUuid(companyId)) {
+    const proxied = await callCompanyMutate(companyId, 'update_product', { id, updates });
+    if (proxied.handled) return proxied.ok;
+  }
   try {
     const supabase = createClient();
     const payload: Record<string, any> = {};
@@ -839,7 +861,11 @@ export async function supabaseUpdateProduct(
 
     if (Object.keys(payload).length === 0) return true;
 
-    const { error } = await supabase.from('products').update(payload as any).eq('id', id);
+    let query = supabase.from('products').update(payload as any).eq('id', id);
+    if (isValidUuid(companyId)) {
+      query = query.eq('company_id', companyId);
+    }
+    const { error } = await query;
     if (error) throw error;
     return true;
   } catch (err) {
@@ -852,56 +878,21 @@ export async function supabaseUpdateProduct(
  * Supprime un produit dans Supabase
  */
 export async function supabaseDeleteProduct(id: string, companyId?: string): Promise<boolean> {
-  if (companyId) {
+  if (isValidUuid(companyId)) {
     const proxied = await callCompanyMutate(companyId, 'delete_product', { id });
     if (proxied.handled) return proxied.ok;
   }
   try {
     const supabase = createClient();
-    const { error } = await supabase.from('products').delete().eq('id', id);
+    let query = supabase.from('products').delete().eq('id', id);
+    if (isValidUuid(companyId)) {
+      query = query.eq('company_id', companyId);
+    }
+    const { error } = await query;
     if (error) throw error;
     return true;
   } catch (err) {
     console.error('[Supabase Services] Erreur suppression produit :', err);
-    return false;
-  }
-}
-
-/**
- * Met à jour le plan d'abonnement d'une entreprise dans Supabase de façon garantie et persistante
- * Enregistre le plan et la date d'expiration exacte sous format 'active|expires:ISO' ou 'expired'
- */
-export async function supabaseUpdateCompanySubscription(
-  companyId: string,
-  plan: SubscriptionPlan,
-  durationDays: number = 30
-): Promise<boolean> {
-  try {
-    const supabase = createClient();
-    const now = new Date();
-    const isFree = plan === 'free';
-    const expiresAt = isFree
-      ? now.toISOString()
-      : new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString();
-    const statusVal = isFree ? 'expired' : `active|expires:${expiresAt}`;
-
-    const { error } = await supabase
-      .from('companies')
-      .update({
-        subscription_plan: plan,
-        subscription_status: statusVal,
-        subscription_updated_at: now.toISOString(),
-        updated_at: now.toISOString(),
-      })
-      .eq('id', companyId);
-
-    if (error) {
-      console.warn('[Supabase Services] Erreur mise à jour plan abonnement :', error);
-      return false;
-    }
-    return true;
-  } catch (err) {
-    console.error('[Supabase Services] Exception mise à jour abonnement :', err);
     return false;
   }
 }
@@ -913,6 +904,7 @@ export async function supabaseUpdateCompanyProfile(
   companyId: string,
   updates: Record<string, any>
 ): Promise<boolean> {
+  if (!isValidUuid(companyId)) return false;
   const proxied = await callCompanyMutate(companyId, 'update_company_profile', { updates });
   return proxied.handled && proxied.ok;
 }

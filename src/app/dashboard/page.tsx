@@ -10,7 +10,8 @@ import { RevenueOverview } from '@/components/dashboard/RevenueChart';
 import { RecentInvoicesTable, DashboardTableTab } from '@/components/dashboard/RecentInvoicesTable';
 import { InvoicePreviewModal } from '@/components/dashboard/InvoicePreviewModal';
 import { CreateInvoiceModal } from '@/components/invoices/CreateInvoiceModal';
-import { useInvoices, getCurrentMonthPeriodId } from '@/lib/store/invoice-context';
+import { useInvoices } from '@/lib/store/invoice-context';
+import { findUemoaCountry } from '@/lib/tax/uemoa-tax';
 import { Invoice } from '@/lib/types';
 import { formatFCFA } from '@/lib/money/format';
 import { Sparkles, ArrowRight, ShieldCheck, Calendar, Plus, FileCheck2, ArrowLeft } from 'lucide-react';
@@ -34,15 +35,23 @@ export default function DashboardPage() {
     periodInvoices,
     periodKPIs,
     periodLabel,
-    setSelectedPeriod,
     currentUser,
+    userCountry,
     pendingVerificationUser,
     isDataLoading,
     userPlan,
     realInvoicesCount,
     canCreateInvoice,
     openUpgradeModal,
+    permissions,
   } = useInvoices();
+
+  const isNativeAndroid =
+    typeof window !== 'undefined' &&
+    (window.navigator.userAgent.includes('OmegaFactureAndroid') ||
+      Boolean((window as any).OmegaNative));
+  const activeCountryProfile = findUemoaCountry(userCountry || currentUser?.country || 'Bénin');
+  const currentYear = new Date().getFullYear();
 
   const openCreateModal = (kind: 'invoice' | 'quote') => {
     if (kind === 'invoice' && !canCreateInvoice) {
@@ -89,9 +98,6 @@ export default function DashboardPage() {
   const handleCardClick = (cardType: 'invoiced' | 'paid' | 'pending' | 'overdue') => {
     // Les cartes d'indicateurs financiers affichent exclusivement les opérations de Factures (hors devis)
     setActiveKind('invoice');
-    // Dès qu'on quitte un bouton pour aller sur un autre, le filtre s'annule
-    // pour revenir aux données réelles du mois en cours
-    setSelectedPeriod(getCurrentMonthPeriodId());
 
     if (cardType === 'invoiced') {
       setActiveTab('all');
@@ -163,7 +169,9 @@ export default function DashboardPage() {
             <div className="relative z-10 space-y-1 max-w-xl">
               <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 backdrop-blur-md text-white text-[11px] font-semibold mb-0.5">
                 <Sparkles className="w-3 h-3 text-amber-300" />
-                <span>Espace de Facturation Professionnelle — Zone UEMOA</span>
+                <span>
+                  Espace de Facturation Professionnelle — {activeCountryProfile.name} ({activeCountryProfile.currency})
+                </span>
               </div>
               <h1 suppressHydrationWarning className="text-lg sm:text-xl md:text-2xl font-bold tracking-tight">
                 Bonjour, {userFirstName} 👋
@@ -202,13 +210,15 @@ export default function DashboardPage() {
                   <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md border border-white/20 text-[11px] text-white">
                     <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
                     <span>Plan Gratuit : <strong className="text-white">{realInvoicesCount}/5</strong> factures</span>
-                    <button
-                      type="button"
-                      onClick={() => openUpgradeModal('pro')}
-                      className="ml-1 px-2.5 py-0.5 rounded-full bg-amber-400 hover:bg-amber-300 active:scale-95 text-slate-950 font-black text-[10px] tracking-wide transition-all shadow-xs cursor-pointer"
-                    >
-                      Passer à Pro (5 000 F) ⚡
-                    </button>
+                    {permissions?.canManageBilling && !isNativeAndroid && (
+                      <button
+                        type="button"
+                        onClick={() => openUpgradeModal('pro')}
+                        className="ml-1 px-2.5 py-0.5 rounded-full bg-amber-400 hover:bg-amber-300 active:scale-95 text-slate-950 font-black text-[10px] tracking-wide transition-all shadow-xs cursor-pointer"
+                      >
+                        Passer à Pro (5 000 F) ⚡
+                      </button>
+                    )}
                   </div>
                 ) : userPlan === 'pro' ? (
                   <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md border border-white/20 text-[11px] text-white">
@@ -316,9 +326,13 @@ export default function DashboardPage() {
           <div className="pt-4 pb-8 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-400 dark:text-slate-500 border-t border-slate-200/80 dark:border-slate-800/80 gap-3">
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-emerald-500" />
-              <span>Conforme aux normes de facturation UEMOA (Bénin, Côte d’Ivoire, Sénégal, Togo, etc.)</span>
+              <span>
+                {activeCountryProfile.region === 'europe'
+                  ? `Conforme aux normes de facturation (${activeCountryProfile.name} / UE)`
+                  : 'Conforme aux normes de facturation OHADA & UEMOA'}
+              </span>
             </div>
-            <span>© 2026 OMEGA FACTURE — Tous droits réservés</span>
+            <span>© {currentYear} OMEGA FACTURE — Tous droits réservés</span>
           </div>
         </main>
       </div>

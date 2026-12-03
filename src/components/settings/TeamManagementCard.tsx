@@ -547,8 +547,8 @@ export const TeamManagementCard: React.FC = () => {
         )}
       </div>
 
-      {/* Invitations en attente */}
-      {team && team.invitations.length > 0 && (
+      {/* Invitations en attente (strictement réservé aux gestionnaires d'équipe) */}
+      {canManageTeam && team && team.invitations.length > 0 && (
         <div className="space-y-2.5">
           <div className="text-[11px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
             <Clock className="w-3.5 h-3.5" />

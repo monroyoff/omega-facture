@@ -254,23 +254,75 @@ export const SUPPORTED_COUNTRIES: UemoaCountry[] = [
 export const UEMOA_COUNTRIES: UemoaCountry[] = SUPPORTED_COUNTRIES;
 
 /**
- * Normalise et recherche le pays correspondant (zone UEMOA ou Europe)
+ * Normalise une chaîne (minuscules, sans accents, apostrophes unifiées)
+ */
+function normalizeCountryQuery(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[’'`]/g, "'");
+}
+
+/**
+ * Normalise et recherche le pays correspondant (zone UEMOA ou Europe).
+ * Priorité stricte :
+ * 1. Correspondance exacte sur country.code (ex: BE -> Belgique 21% EUR, NE -> Niger 19% XOF) ou iso3
+ * 2. Correspondance exacte normalisée sur country.name
+ * 3. Correspondance exacte normalisée sur country.aliases
+ * 4. Préfixe (startsWith) pour les saisies partielles (>= 3 caractères)
+ * 5. Sous-chaîne sûre uniquement pour les chaînes longues (>= 4 caractères, ex: "Paris, France")
  */
 export function findUemoaCountry(countryOrCode?: string): UemoaCountry {
-  if (!countryOrCode) return SUPPORTED_COUNTRIES[0]; // Bénin par défaut
-  const clean = countryOrCode.trim().toLowerCase();
+  if (!countryOrCode || !countryOrCode.trim()) return SUPPORTED_COUNTRIES[0]; // Bénin par défaut
+  const clean = normalizeCountryQuery(countryOrCode);
 
-  const found = SUPPORTED_COUNTRIES.find((c) => {
-    if (c.code.toLowerCase() === clean) return true;
-    if (c.name.toLowerCase() === clean) return true;
-    if (clean.includes(c.name.toLowerCase()) || c.name.toLowerCase().includes(clean)) return true;
-    return c.aliases.some((a) => {
-      const aLower = a.toLowerCase();
-      return aLower === clean || clean.includes(aLower) || aLower.includes(clean);
+  // 1. Code ISO2 / ISO3 exact (insensible à la casse)
+  const byCode = SUPPORTED_COUNTRIES.find(
+    (c) => c.code.toLowerCase() === clean || c.iso3.toLowerCase() === clean
+  );
+  if (byCode) return byCode;
+
+  // 2. Nom exact normalisé
+  const byName = SUPPORTED_COUNTRIES.find(
+    (c) => normalizeCountryQuery(c.name) === clean
+  );
+  if (byName) return byName;
+
+  // 3. Alias exact normalisé
+  const byAlias = SUPPORTED_COUNTRIES.find((c) =>
+    c.aliases.some((a) => normalizeCountryQuery(a) === clean)
+  );
+  if (byAlias) return byAlias;
+
+  // 4. Correspondance par préfixe (uniquement >= 3 caractères, jamais includes sur chaîne courte <= 3)
+  if (clean.length >= 3) {
+    const byStartsWith = SUPPORTED_COUNTRIES.find((c) => {
+      const normName = normalizeCountryQuery(c.name);
+      if (normName.startsWith(clean) || clean.startsWith(normName)) return true;
+      return c.aliases.some((a) => {
+        const normAlias = normalizeCountryQuery(a);
+        return normAlias.length >= 3 && (normAlias.startsWith(clean) || clean.startsWith(normAlias));
+      });
     });
-  });
+    if (byStartsWith) return byStartsWith;
+  }
 
-  return found || SUPPORTED_COUNTRIES[0];
+  // 5. Sous-chaîne sécurisée pour adresses ou noms complets (>= 4 caractères)
+  if (clean.length >= 4) {
+    const byContains = SUPPORTED_COUNTRIES.find((c) => {
+      const normName = normalizeCountryQuery(c.name);
+      if (clean.includes(normName) || normName.includes(clean)) return true;
+      return c.aliases.some((a) => {
+        const normAlias = normalizeCountryQuery(a);
+        return normAlias.length >= 4 && (clean.includes(normAlias) || normAlias.includes(clean));
+      });
+    });
+    if (byContains) return byContains;
+  }
+
+  return SUPPORTED_COUNTRIES[0];
 }
 
 /**

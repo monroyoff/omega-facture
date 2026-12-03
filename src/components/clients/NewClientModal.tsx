@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
-import { X, User, Building, Mail, Phone, MapPin, ShieldCheck, Check, Camera, Upload, Trash2 } from 'lucide-react';
+import React, { useState, useRef } from 'react';
+import { X, User, Building, Mail, Phone, ShieldCheck, Check, Camera, Upload, Trash2 } from 'lucide-react';
 import { useInvoices } from '@/lib/store/invoice-context';
 import { Client } from '@/lib/types';
+import { SUPPORTED_COUNTRIES, findUemoaCountry } from '@/lib/tax/uemoa-tax';
 
 interface NewClientModalProps {
   isOpen: boolean;
@@ -13,6 +14,58 @@ interface NewClientModalProps {
   onSuccess?: (message: string) => void;
 }
 
+/**
+ * Compresse une image importée en JPEG ≤ maxSize px (512px) via Canvas
+ * pour limiter le poids en localStorage et Supabase.
+ */
+function compressImageToJpeg(file: File, maxSize = 512, quality = 0.82): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Lecture du fichier image impossible.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => resolve(String(reader.result || ''));
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxSize || height > maxSize) {
+          if (width >= height) {
+            height = Math.max(1, Math.round((height * maxSize) / width));
+            width = maxSize;
+          } else {
+            width = Math.max(1, Math.round((width * maxSize) / height));
+            height = maxSize;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result || ''));
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function formatTaxIdForCountry(raw: string, countryNameOrCode: string): string | undefined {
+  const clean = raw.trim();
+  if (!clean) return undefined;
+  const profile = findUemoaCountry(countryNameOrCode);
+  // Préfixer "IFU " UNIQUEMENT pour le Bénin
+  if (profile.code === 'BJ' && !clean.toUpperCase().startsWith('IFU')) {
+    return `IFU ${clean}`;
+  }
+  return clean;
+}
+
 export const NewClientModal: React.FC<NewClientModalProps> = ({
   isOpen,
   onClose,
@@ -20,51 +73,79 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
   clientToEdit,
   onSuccess,
 }) => {
-  const { addClient, updateClient, deleteClient, showToast } = useInvoices();
+  const { addClient, updateClient, deleteClient, showToast, userCountry, currentUser } = useInvoices();
+  const defaultCountryName = findUemoaCountry(userCountry || currentUser?.country || 'Bénin').name;
 
   const [name, setName] = useState('');
   const [company, setCompany] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [city, setCity] = useState('Cotonou');
-  const [country, setCountry] = useState('Bénin');
+  const [city, setCity] = useState('');
+  const [country, setCountry] = useState(defaultCountryName);
   const [taxId, setTaxId] = useState('');
   const [avatar, setAvatar] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
-  // Sync state when clientToEdit changes or modal opens
+  const initKeyRef = useRef<string | null>(null);
+
+  // Initialiser uniquement à l'ouverture ou au changement d'ID client (évite les resets au sync 60s)
   React.useEffect(() => {
+    if (!isOpen) {
+      initKeyRef.current = null;
+      return;
+    }
+    const nextKey = clientToEdit ? `edit:${clientToEdit.id}` : 'new';
+    if (initKeyRef.current === nextKey) return;
+    initKeyRef.current = nextKey;
+    setShowDeleteConfirm(false);
+
     if (clientToEdit) {
+      const cliCountry = clientToEdit.country
+        ? findUemoaCountry(clientToEdit.country).name
+        : defaultCountryName;
       setName(clientToEdit.name || '');
       setCompany(clientToEdit.company || '');
       setEmail(clientToEdit.email || '');
       setPhone(clientToEdit.phone || '');
-      setCity(clientToEdit.city || 'Cotonou');
-      setCountry(clientToEdit.country || 'Bénin');
-      setTaxId(clientToEdit.taxId ? clientToEdit.taxId.replace(/^IFU\s*/, '') : '');
+      setCity(clientToEdit.city || '');
+      setCountry(cliCountry);
+      setTaxId(
+        clientToEdit.taxId
+          ? findUemoaCountry(cliCountry).code === 'BJ'
+            ? clientToEdit.taxId.replace(/^IFU\s*/i, '')
+            : clientToEdit.taxId
+          : ''
+      );
       setAvatar(clientToEdit.avatar || '');
     } else {
       setName('');
       setCompany('');
       setEmail('');
       setPhone('');
-      setCity('Cotonou');
-      setCountry('Bénin');
+      setCity('');
+      setCountry(defaultCountryName);
       setTaxId('');
       setAvatar('');
     }
-  }, [clientToEdit, isOpen]);
+  }, [clientToEdit, isOpen, defaultCountryName]);
 
   if (!isOpen) return null;
 
-  const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const selectedCountryProfile = findUemoaCountry(country);
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setAvatar(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    try {
+      const compressed = await compressImageToJpeg(file, 512, 0.82);
+      setAvatar(compressed);
+    } catch {
+      showToast({
+        title: 'Erreur image',
+        message: 'Impossible de traiter cette image. Veuillez réessayer.',
+        kind: 'warning',
+        duration: 3500,
+      });
     }
   };
 
@@ -88,20 +169,22 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
       return;
     }
 
+    const payload = {
+      name: name.trim(),
+      company: company.trim(),
+      email: email.trim(),
+      phone: phone.trim(),
+      city: city.trim(),
+      country: country.trim() || defaultCountryName,
+      taxId: formatTaxIdForCountry(taxId, country || defaultCountryName),
+      avatar: avatar.trim() || undefined,
+    };
+
     if (clientToEdit) {
-      updateClient(clientToEdit.id, {
-        name: name.trim(),
-        company: company.trim(),
-        email: email.trim() || 'contact@client.bj',
-        phone: phone.trim() || '+229 01 00 00 00',
-        city: city.trim() || 'Cotonou',
-        country: country.trim() || 'Bénin',
-        taxId: taxId.trim() ? `IFU ${taxId.trim()}` : undefined,
-        avatar: avatar.trim() || undefined,
-      });
+      updateClient(clientToEdit.id, payload);
       showToast({
         title: 'Client modifié avec succès',
-        message: `Fiche de ${company.trim()} (${name.trim()}) mise à jour.`,
+        message: `Fiche de ${payload.company} (${payload.name}) mise à jour.`,
         kind: 'update',
         duration: 4000,
       });
@@ -110,20 +193,11 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
       return;
     }
 
-    const created = addClient({
-      name: name.trim(),
-      company: company.trim(),
-      email: email.trim() || 'contact@client.bj',
-      phone: phone.trim() || '+229 01 00 00 00',
-      city: city.trim() || 'Cotonou',
-      country: country.trim() || 'Bénin',
-      taxId: taxId.trim() ? `IFU ${taxId.trim()}` : undefined,
-      avatar: avatar.trim() || undefined,
-    });
+    const created = addClient(payload);
 
     showToast({
       title: 'Nouveau client enregistré avec succès',
-      message: `${company.trim()} (${name.trim()}) ajouté au carnet d’adresses.`,
+      message: `${payload.company} (${payload.name}) ajouté au carnet d’adresses.`,
       kind: 'success',
       duration: 4000,
     });
@@ -223,12 +297,11 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                   )}
                 </div>
                 <p className="text-[10px] text-slate-400">
-                  JPG, PNG ou WebP. Ou choisissez un avatar prédéfini :
+                  Compression JPEG ≤ 512px automatique. Ou choisissez un avatar :
                 </p>
               </div>
             </div>
 
-            {/* Presets rapides d'avatars */}
             <div className="flex items-center gap-1.5 overflow-x-auto pt-1">
               {avatarPresets.map((preset, idx) => (
                 <button
@@ -248,7 +321,6 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Société */}
             <div className="relative">
               <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block mb-1">
                 Société / Entreprise *
@@ -266,7 +338,6 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
               </div>
             </div>
 
-            {/* Nom du contact */}
             <div className="relative">
               <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block mb-1">
                 Nom du Contact *
@@ -286,7 +357,6 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Email */}
             <div className="relative">
               <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block mb-1">
                 Email Professionnel
@@ -295,7 +365,7 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="email"
-                  placeholder="contact@societe.bj"
+                  placeholder="client@exemple.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full pl-10 pr-3 py-2.5 text-xs sm:text-sm bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
@@ -303,7 +373,6 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
               </div>
             </div>
 
-            {/* Téléphone */}
             <div className="relative">
               <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block mb-1">
                 Téléphone (WhatsApp)
@@ -312,7 +381,7 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                 <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="tel"
-                  placeholder="+229 01 97 00 00 00"
+                  placeholder={`${selectedCountryProfile.phoneCode} ...`}
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   className="w-full pl-10 pr-3 py-2.5 text-xs sm:text-sm bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
@@ -322,36 +391,33 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Ville */}
             <div>
               <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block mb-1">
                 Ville
               </label>
               <input
                 type="text"
+                placeholder="Ex: Cotonou, Abidjan, Paris..."
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
                 className="w-full px-3 py-2.5 text-xs sm:text-sm bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/20"
               />
             </div>
 
-            {/* Pays */}
             <div>
               <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block mb-1">
-                Pays (Zone UEMOA)
+                Pays (UEMOA &amp; Europe)
               </label>
               <select
                 value={country}
                 onChange={(e) => setCountry(e.target.value)}
                 className="w-full px-3 py-2.5 text-xs sm:text-sm bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/20"
               >
-                <option value="Bénin">Bénin</option>
-                <option value="Côte d'Ivoire">Côte d'Ivoire</option>
-                <option value="Sénégal">Sénégal</option>
-                <option value="Togo">Togo</option>
-                <option value="Burkina Faso">Burkina Faso</option>
-                <option value="Mali">Mali</option>
-                <option value="Niger">Niger</option>
+                {SUPPORTED_COUNTRIES.map((c) => (
+                  <option key={c.code} value={c.name}>
+                    {c.flag} {c.name} ({c.currency})
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -359,13 +425,19 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
           {/* Identifiant Fiscal */}
           <div className="relative">
             <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block mb-1">
-              Identifiant Fiscal (IFU / NIF / NCC)
+              {selectedCountryProfile.fiscalIdLabel}
             </label>
             <div className="relative">
               <ShieldCheck className="w-4 h-4 text-emerald-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Ex: 3202100492811"
+                placeholder={
+                  selectedCountryProfile.code === 'FR'
+                    ? 'Ex: FR12345678901 / SIRET'
+                    : selectedCountryProfile.code === 'BE'
+                    ? 'Ex: BE0123456789'
+                    : 'Ex: 3202100492811'
+                }
                 value={taxId}
                 onChange={(e) => setTaxId(e.target.value)}
                 className="w-full pl-10 pr-3 py-2.5 text-xs sm:text-sm bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 font-mono"
@@ -385,7 +457,9 @@ export const NewClientModal: React.FC<NewClientModalProps> = ({
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Supprimer</span>
               </button>
-            ) : <div />}
+            ) : (
+              <div />
+            )}
 
             <div className="flex items-center gap-2">
               <button

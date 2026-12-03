@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
-import { X, CreditCard, DollarSign, Calendar, Hash, Check } from 'lucide-react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { X, CreditCard, Check } from 'lucide-react';
 import { useInvoices } from '@/lib/store/invoice-context';
 import { formatFCFA } from '@/lib/money/format';
+import { isDecimalCurrency, roundByCurrency } from '@/lib/invoice/calc';
 
 interface NewPaymentModalProps {
   isOpen: boolean;
@@ -12,15 +13,11 @@ interface NewPaymentModalProps {
 }
 
 function getTodayDate(): string {
-  try {
-    const now = new Date();
-    const yy = now.getFullYear();
-    const mm = String(now.getMonth() + 1).padStart(2, '0');
-    const dd = String(now.getDate()).padStart(2, '0');
-    return `${yy}-${mm}-${dd}`;
-  } catch {
-    return '2026-10-24';
-  }
+  const now = new Date();
+  const yy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
 }
 
 export const NewPaymentModal: React.FC<NewPaymentModalProps> = ({
@@ -58,22 +55,30 @@ export const NewPaymentModal: React.FC<NewPaymentModalProps> = ({
   const [method, setMethod] = useState<'mobile_money' | 'bank_transfer' | 'cash' | 'check'>('mobile_money');
   const [reference, setReference] = useState('');
   const [date, setDate] = useState(() => getTodayDate());
+  const initializedKeyRef = useRef<string | null>(null);
 
+  // Initialiser uniquement à l'ouverture / changement d'initialInvoiceId (ne reset pas au sync 60s)
   useEffect(() => {
-    if (isOpen) {
-      setDate(getTodayDate());
-      if (initialInvoiceId) {
-        setSelectedInvoiceId(initialInvoiceId);
-        const inv = invoices.find((i) => i.id === initialInvoiceId);
-        if (inv) {
-          const remaining = Math.max(0, inv.total - (inv.amountPaid || 0));
-          setAmount(remaining);
-        }
-      } else {
-        setSelectedInvoiceId('');
-        setAmount(0);
-        setReference('');
+    if (!isOpen) {
+      initializedKeyRef.current = null;
+      return;
+    }
+    const initKey = initialInvoiceId || '__NEW__';
+    if (initializedKeyRef.current === initKey) return;
+    initializedKeyRef.current = initKey;
+
+    setDate(getTodayDate());
+    if (initialInvoiceId) {
+      setSelectedInvoiceId(initialInvoiceId);
+      const inv = invoices.find((i) => i.id === initialInvoiceId);
+      if (inv) {
+        const remaining = Math.max(0, roundByCurrency(inv.total - (inv.amountPaid || 0), inv.currency));
+        setAmount(remaining);
       }
+    } else {
+      setSelectedInvoiceId('');
+      setAmount(0);
+      setReference('');
     }
   }, [isOpen, initialInvoiceId, invoices]);
 
@@ -96,8 +101,11 @@ export const NewPaymentModal: React.FC<NewPaymentModalProps> = ({
     invoices.find((i) => i.id === selectedInvoiceId) ||
     null;
 
+  const currentCurrency = currentInvoice?.currency === 'XOF' ? 'FCFA' : currentInvoice?.currency || 'FCFA';
+  const allowDecimals = isDecimalCurrency(currentCurrency);
+
   const currentRemaining = currentInvoice
-    ? Math.max(0, currentInvoice.total - (currentInvoice.amountPaid || 0))
+    ? Math.max(0, roundByCurrency(currentInvoice.total - (currentInvoice.amountPaid || 0), currentCurrency))
     : 0;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -111,10 +119,11 @@ export const NewPaymentModal: React.FC<NewPaymentModalProps> = ({
       });
       return;
     }
-    if (amount <= 0) {
+    const cleanAmount = roundByCurrency(amount, currentCurrency);
+    if (cleanAmount <= 0) {
       showToast({
         title: 'Montant invalide',
-        message: 'Veuillez indiquer un montant supérieur à 0 FCFA.',
+        message: `Veuillez indiquer un montant supérieur à 0 ${currentCurrency}.`,
         kind: 'warning',
         duration: 4000,
       });
@@ -129,10 +138,10 @@ export const NewPaymentModal: React.FC<NewPaymentModalProps> = ({
       });
       return;
     }
-    if (amount > currentRemaining) {
+    if (cleanAmount > currentRemaining) {
       showToast({
         title: 'Montant excessif',
-        message: `Le montant (${formatFCFA(amount)}) ne peut pas excéder le solde restant dû de ${formatFCFA(currentRemaining)}.`,
+        message: `Le montant (${formatFCFA(cleanAmount, currentCurrency)}) ne peut pas excéder le solde restant dû de ${formatFCFA(currentRemaining, currentCurrency)}.`,
         kind: 'warning',
         duration: 4500,
       });
@@ -143,7 +152,7 @@ export const NewPaymentModal: React.FC<NewPaymentModalProps> = ({
       invoiceId: currentInvoice.id,
       invoiceNumber: currentInvoice.number,
       clientName: currentInvoice.client.name,
-      amount: Math.max(1, Math.round(amount)),
+      amount: cleanAmount,
       method,
       reference: reference.trim() || `PAY-${Date.now().toString().slice(-6)}`,
       date,
@@ -151,10 +160,10 @@ export const NewPaymentModal: React.FC<NewPaymentModalProps> = ({
 
     showToast({
       title: 'Paiement enregistré avec succès',
-      message: `Règlement de ${formatFCFA(amount)} enregistré pour la facture ${currentInvoice.number}.`,
+      message: `Règlement de ${formatFCFA(cleanAmount, currentCurrency)} enregistré pour la facture ${currentInvoice.number}.`,
       kind: 'payment',
       number: currentInvoice.number,
-      amount: amount,
+      amount: cleanAmount,
       duration: 4500,
     });
     onClose();
@@ -259,17 +268,25 @@ export const NewPaymentModal: React.FC<NewPaymentModalProps> = ({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block mb-1">
-                Montant encaissé (FCFA) *
+                Montant encaissé ({currentCurrency}) *
               </label>
               <input
                 type="number"
-                min="1"
+                min={allowDecimals ? '0.01' : '1'}
                 max={currentRemaining > 0 ? currentRemaining : undefined}
-                step="1"
+                step={allowDecimals ? '0.01' : '1'}
                 required
-                placeholder="Montant en FCFA"
+                placeholder={`Montant en ${currentCurrency}`}
                 value={amount || ''}
-                onChange={(e) => setAmount(e.target.value === '' ? 0 : parseInt(e.target.value, 10) || 0)}
+                onChange={(e) =>
+                  setAmount(
+                    e.target.value === ''
+                      ? 0
+                      : allowDecimals
+                      ? parseFloat(e.target.value) || 0
+                      : parseInt(e.target.value, 10) || 0
+                  )
+                }
                 className="w-full px-3 py-2 text-xs sm:text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-right font-bold text-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
             </div>
