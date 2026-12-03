@@ -49,12 +49,15 @@ jobs:
         run: npx cap sync android
 
       - name: Decode Release Keystore from GitHub Secrets
-        if: ${{ secrets.OMEGA_KEYSTORE_BASE64 != '' }}
         env:
           KEYSTORE_B64: ${{ secrets.OMEGA_KEYSTORE_BASE64 }}
           KEYSTORE_PASS: ${{ secrets.OMEGA_KEYSTORE_STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.OMEGA_KEYSTORE_KEY_ALIAS }}
         run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Missing OMEGA_KEYSTORE_BASE64 secret — refusing to produce an unsigned release AAB."
+            exit 1
+          fi
           printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > android/app/release.keystore
           chmod 600 android/app/release.keystore
           echo "=== Keystore Public Fingerprint Check ==="
