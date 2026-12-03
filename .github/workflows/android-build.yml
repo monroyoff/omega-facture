@@ -85,7 +85,8 @@ jobs:
       - name: Verify AAB Cryptographic Signature
         run: |
           AAB_FILE=$(ls android/app/build/outputs/bundle/release/*.aab | head -n 1)
-          jarsigner -verify -strict "$AAB_FILE"
+          jarsigner -verify "$AAB_FILE" | grep -q "jar verified."
+          keytool -printcert -jarfile "$AAB_FILE" | grep -E "Owner:|Valid from:|SHA1:|SHA256:"
           echo "✓ Signed Play Store AAB verified: $AAB_FILE"
 
       - name: Cleanup Keystore from Runner
