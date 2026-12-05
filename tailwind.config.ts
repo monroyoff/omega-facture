@@ -58,7 +58,7 @@ const config: Config = {
         'glow-brand': '0 10px 25px -5px rgba(29, 78, 216, 0.40)',
       },
       fontFamily: {
-        sans: ["var(--font-inter)", "system-ui", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "Roboto", "sans-serif"],
+        sans: ["system-ui", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "Roboto", "sans-serif"],
       },
     },
   },

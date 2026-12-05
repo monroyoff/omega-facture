@@ -93,9 +93,10 @@ export const HeroSection: React.FC = () => {
         <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 mb-5">
           <Link
             href={isAuthenticated ? '/dashboard' : '/register'}
+            suppressHydrationWarning
             className="hero-cta-button inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full font-bold text-xs cursor-pointer group bg-brand-600 hover:bg-brand-700 text-white shadow-md shadow-brand-600/25 transition-all hover:-translate-y-0.5 active:translate-y-0 whitespace-nowrap"
           >
-            <span>{isAuthenticated ? 'Accéder à mon tableau de bord' : 'Créer ma 1ère facture gratuite'}</span>
+            <span suppressHydrationWarning>{isAuthenticated ? 'Accéder à mon compte' : 'Créer ma 1ère facture gratuite'}</span>
             <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
           </Link>
 

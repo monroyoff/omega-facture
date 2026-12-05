@@ -53,6 +53,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const {
     currentUser,
     isAuthenticated,
+    authLoading,
     logout,
     invoices,
     userPlan,
@@ -332,8 +333,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           {/* User Profile Card */}
           <div className="pt-2 relative">
-            {/* Subscription status if Free plan */}
-            {mounted && isAuthenticated && userPlan === 'free' && (
+            {/* Subscription status if Free plan (anti-flash tant que authLoading est actif) */}
+            {mounted && !authLoading && isAuthenticated && userPlan === 'free' && (
               <div className="mb-2 p-2.5 rounded-2xl bg-gradient-to-r from-amber-500/10 via-amber-400/5 to-orange-500/10 border border-amber-300/40 dark:border-amber-800/40 text-left">
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-400">

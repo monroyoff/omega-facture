@@ -24,7 +24,7 @@ export const LandingNavbar: React.FC = () => {
   const [mounted, setMounted] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const { isAuthenticated, currentUser } = useInvoices();
+  const { isAuthenticated, authLoading, currentUser } = useInvoices();
 
   useEffect(() => {
     setMounted(true);
@@ -167,13 +167,13 @@ export const LandingNavbar: React.FC = () => {
           : 'bg-[#F8F9FA]/85 dark:bg-[#070a0f]/85 backdrop-blur-sm border-b border-slate-200/50 dark:border-slate-800/50'
           }`}
       >
-        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 h-16 sm:h-[72px] flex items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 h-16 sm:h-[72px] flex items-center justify-between gap-1.5 sm:gap-3">
           {/* Groupe Gauche : Sur mobile (< md), Menu déroulant EN PREMIER à gauche avant le logo */}
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="md:hidden p-2 -ml-1 rounded-xl text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer touch-manipulation active:scale-95 shrink-0"
+              className="md:hidden p-1.5 -ml-0.5 rounded-xl text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer touch-manipulation active:scale-95 shrink-0"
               aria-expanded={mobileMenuOpen}
               aria-label={mobileMenuOpen ? 'Fermer le menu' : 'Ouvrir le menu'}
             >
@@ -185,14 +185,14 @@ export const LandingNavbar: React.FC = () => {
             </button>
 
             {/* Brand Logo */}
-            <Link href="/" className="flex items-center gap-2 group shrink-0">
+            <Link href="/" className="flex items-center gap-1.5 sm:gap-2 group shrink-0">
               <img
                 src="/icons/logo-shield.png"
                 alt="OMEGA FACTURE"
-                className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-cover shadow-md shadow-brand-600/30 transition-transform duration-300 group-hover:scale-105 shrink-0 ring-1 ring-white/20"
+                className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl object-cover shadow-md shadow-brand-600/30 transition-transform duration-300 group-hover:scale-105 shrink-0 ring-1 ring-white/20"
               />
               <div className="flex flex-col">
-                <span className="text-base sm:text-lg font-black tracking-tight text-brand-600 dark:text-brand-400 leading-tight">
+                <span className="text-[14px] sm:text-lg font-black tracking-tight text-brand-600 dark:text-brand-400 leading-tight whitespace-nowrap">
                   OmegaFacture
                 </span>
                 <span className="text-[9.5px] text-slate-400 font-semibold -mt-0.5 hidden sm:inline">
@@ -216,18 +216,18 @@ export const LandingNavbar: React.FC = () => {
             ))}
           </nav>
 
-          {/* Desktop Direct CTA Buttons (compacts & professionnels) */}
+          {/* Desktop Direct CTA Buttons (compacts & professionnels, sans flash d'auth) */}
           <div className="hidden md:flex items-center gap-2.5" suppressHydrationWarning>
-            {mounted && isAuthenticated && currentUser ? (
+            {mounted && !authLoading && isAuthenticated && currentUser ? (
               <Link
                 href="/dashboard"
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold text-white bg-brand-600 hover:bg-brand-700 shadow-sm shadow-brand-600/25 transition-all duration-200 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold text-white bg-brand-600 hover:bg-brand-700 shadow-sm shadow-brand-600/25 transition-all duration-200 cursor-pointer whitespace-nowrap"
               >
                 <LayoutDashboard className="w-3.5 h-3.5" />
-                <span>Mon Espace</span>
+                <span>Accéder à mon compte</span>
                 <ArrowRight className="w-3 h-3" />
               </Link>
-            ) : mounted ? (
+            ) : mounted && !authLoading ? (
               <>
                 <Link
                   href="/login"
@@ -243,29 +243,31 @@ export const LandingNavbar: React.FC = () => {
                 </Link>
               </>
             ) : (
-              <div className="w-28 h-8" />
+              <div className="w-36 h-8" aria-hidden="true" />
             )}
           </div>
 
           {/* Raccourci rapide à droite sur Mobile (< md) */}
-          <div className="flex md:hidden items-center gap-1.5 shrink-0" suppressHydrationWarning>
-            {mounted && isAuthenticated ? (
+          <div className="flex md:hidden items-center gap-1 shrink-0" suppressHydrationWarning>
+            {mounted && !authLoading && isAuthenticated ? (
               <Link
                 href="/dashboard"
-                className="px-2.5 py-1.5 rounded-xl bg-brand-600 text-white font-bold text-[11px] flex items-center gap-1 shadow-sm active:scale-95 transition-transform"
-                title="Tableau de bord"
+                className="px-2 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-[10px] tracking-tight flex items-center gap-1 shadow-sm active:scale-95 transition-transform whitespace-nowrap"
+                title="Accéder à mon compte"
               >
-                <LayoutDashboard className="w-3.5 h-3.5" />
-                <span>Espace</span>
+                <LayoutDashboard className="w-3 h-3 shrink-0" />
+                <span>Accéder à mon compte</span>
               </Link>
-            ) : mounted ? (
+            ) : mounted && !authLoading ? (
               <Link
                 href="/register"
-                className="px-2.5 py-1.5 rounded-xl bg-brand-600 text-white font-bold text-[11px] shadow-sm active:scale-95 transition-transform"
+                className="px-2.5 py-1.5 rounded-xl bg-brand-600 text-white font-bold text-[11px] shadow-sm active:scale-95 transition-transform whitespace-nowrap"
               >
                 Démarrer
               </Link>
-            ) : null}
+            ) : (
+              <div className="w-24 h-7" aria-hidden="true" />
+            )}
           </div>
         </div>
       </header>
@@ -375,7 +377,7 @@ export const LandingNavbar: React.FC = () => {
 
             {/* Boutons d'Action Mobile */}
             <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5" suppressHydrationWarning>
-              {mounted && isAuthenticated && currentUser ? (
+              {mounted && !authLoading && isAuthenticated && currentUser ? (
                 <Link
                   href="/dashboard"
                   onClick={() => {
@@ -385,9 +387,9 @@ export const LandingNavbar: React.FC = () => {
                   className="w-full py-3.5 px-4 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md shadow-brand-600/25 transition-all"
                 >
                   <LayoutDashboard className="w-4 h-4" />
-                  <span>Accéder à mon tableau de bord</span>
+                  <span>Accéder à mon compte</span>
                 </Link>
-              ) : mounted ? (
+              ) : mounted && !authLoading ? (
                 <>
                   <Link
                     href="/register"

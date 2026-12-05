@@ -424,7 +424,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSidebar, onNewInvoice, hid
           <div className="hidden sm:flex items-center gap-1.5 text-sm min-w-0">
             {isDashboard ? (
               <>
-                <span className="text-slate-400 font-medium">Dashboard</span>
+                <span className="text-slate-400 font-medium">Tableau de bord</span>
                 <span className="text-slate-300 dark:text-slate-600">/</span>
                 <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
                   Vue d’ensemble
@@ -436,7 +436,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSidebar, onNewInvoice, hid
                   href="/dashboard"
                   className="text-slate-400 hover:text-brand-600 font-medium transition-colors"
                 >
-                  Dashboard
+                  Tableau de bord
                 </Link>
                 <span className="text-slate-300 dark:text-slate-600">/</span>
                 <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">

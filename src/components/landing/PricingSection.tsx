@@ -70,7 +70,7 @@ export const PricingSection: React.FC = () => {
                   href="/dashboard"
                   className="inline-flex items-center justify-center py-1.5 px-4 sm:py-2 sm:px-5 rounded-lg sm:rounded-xl border border-gray-300 dark:border-gray-700 hover:border-brand-dark dark:hover:border-white font-bold text-[11px] sm:text-xs text-brand-dark dark:text-white transition-all duration-200 cursor-pointer"
                 >
-                  Accéder à mon espace
+                  Accéder à mon compte
                 </Link>
               ) : (
                 <Link
